@@ -312,6 +312,51 @@ test('origin verification handles public https tunnel and blocks untrusted cross
   assert.equal(evilJson.error, '请求来源无效')
 }))
 
+test('download route tolerates a decorative filename segment (wget fix)', async () => withDrop(async (drop, root, base) => {
+  await fs.writeFile(path.join(root, 'source', '报告.txt'), '报告内容')
+  const item = (await drop.addPaths([path.join(root, 'source', '报告.txt')]))[0]
+  assert.equal(item.name, '报告.txt')
+
+  // 带编码装饰段的直链：wget 从最后一段推导文件名
+  const decorated = await fetch(`${base}/api/shares/${item.id}/download/${encodeURIComponent('报告.txt')}`)
+  assert.equal(decorated.status, 200)
+  assert.equal(await decorated.text(), '报告内容')
+  assert.match(decorated.headers.get('content-disposition'), /filename\*=UTF-8''/)
+
+  // 裸链接向后兼容
+  const bare = await fetch(`${base}/api/shares/${item.id}/download`)
+  assert.equal(bare.status, 200)
+  assert.equal(await bare.text(), '报告内容')
+
+  // 装饰段不参与磁盘解析，目录浏览仍只认 ?path=（对目录分享附加装饰段应被忽略）
+  const dirItem = (await drop.addPaths([path.join(root, 'source')]))[0]
+  const browse = await fetch(`${base}/api/shares/${dirItem.id}/browse/装饰/目录`)
+  assert.equal(browse.status, 200)
+  const browseJson = await browse.json()
+  assert.ok(browseJson.entries.some(entry => entry.name === 'hello.txt'))
+}))
+
+test('text shares expose a collapsed, capped preview; file shares do not', async () => withDrop(async (drop, root, base) => {
+  await drop.addPaths([path.join(root, 'source', 'hello.txt')])
+  const note = await drop.createText('note', 'line one\n\nline two  '.repeat(20))
+  assert.equal(note.type, 'text')
+  assert.equal(typeof note.preview, 'string')
+  assert.ok(!note.preview.includes('\n'))
+  assert.ok(!note.preview.includes('  '))
+  assert.equal(note.preview.length, 121) // 120 字符 + 省略号
+  assert.ok(note.preview.endsWith('…'))
+
+  // 列表接口同样带上 preview
+  const listRes = await fetch(`${base}/api/shares`)
+  const list = await listRes.json()
+  const textShare = list.shares.find(x => x.type === 'text')
+  assert.equal(textShare.preview, note.preview)
+
+  // 普通文件分享不暴露 preview
+  const fileEntry = list.shares.find(x => x.type === 'file')
+  assert.equal(fileEntry.preview, undefined)
+}))
+
 test('snapshot returns tunnel statusText and progress fields correctly', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-tunnel-fields-'))
   const fakeCloudflared = { install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) } }

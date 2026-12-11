@@ -25,8 +25,16 @@ function safeName(value) {
   return String(value || '未命名').replace(/[\\/\x00-\x1f\x7f<>:"|?*]/g, '_').replace(/^\.+$/, '_').slice(0, 180).trim() || '未命名'
 }
 
+function textPreview(item) {
+  if (item.type !== 'text' || typeof item.textContent !== 'string') return undefined
+  const flat = item.textContent.replace(/\s+/g, ' ').trim()
+  return flat.length > 120 ? `${flat.slice(0, 120)}…` : flat
+}
+
 function publicShare(item) {
-  return { id: item.id, type: item.type, name: item.name, size: item.size || 0, createdAt: item.createdAt, status: item.status || 'active', fromUpload: !!item.fromUpload }
+  const base = { id: item.id, type: item.type, name: item.name, size: item.size || 0, createdAt: item.createdAt, status: item.status || 'active', fromUpload: !!item.fromUpload }
+  if (item.type === 'text') base.preview = textPreview(item)
+  return base
 }
 
 function json(res, code, value) {
@@ -838,7 +846,9 @@ class QuickBridge {
         return json(res, 200, { shares: snap.shares, allowUpload: snap.settings.allowUpload })
       }
       if (pathname === '/api/uploads' && req.method === 'POST') return this.upload(req, res, url)
-      const match = /^\/api\/shares\/([a-f0-9-]+)\/(content|browse|download|view|archive)$/.exec(pathname)
+      // 结尾的 /... 是装饰性段（如 download/报告.txt），仅用于让 wget 从 URL 推导正确文件名；
+      // 文件系统解析只认 ?path= 查询参数，装饰段不参与解析。
+      const match = /^\/api\/shares\/([a-f0-9-]+)\/(content|browse|download|view|archive)(\/.*)?$/.exec(pathname)
       if (match && req.method === 'GET') return this.shareRequest(req, res, match[1], match[2], url)
       return json(res, 404, { error: '接口不存在' })
     }

@@ -111,7 +111,7 @@ function App() {
           setShares([
             { id: '1', name: 'Design_System_Spec.pdf', type: 'file', size: 14155776, createdAt: Date.now() - 3600000, status: 'active' },
             { id: '2', name: 'UI_Icons_Export', type: 'directory', size: 48549888, createdAt: Date.now() - 10800000, status: 'active' },
-            { id: '3', name: 'Production_Env_Config', type: 'text', size: 840, createdAt: Date.now() - 86400000, status: 'active' },
+            { id: '3', name: 'Production_Env_Config', type: 'text', size: 840, createdAt: Date.now() - 86400000, status: 'active', preview: '生产环境配置清单：数据库主机 10.0.0.12，Redis 端口 6379，关闭调试模式……' },
           ])
           setAllowUpload(true)
           return
@@ -237,7 +237,7 @@ function App() {
     run(0)
   }
 
-  const shown = shares.filter(x => x.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  const shown = shares.filter(x => x.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) || (x.preview || '').toLocaleLowerCase().includes(query.toLocaleLowerCase()))
 
   // Initial loading screen
   if (booting) {
@@ -603,6 +603,12 @@ function App() {
                           {item.name}
                         </div>
 
+                        {item.type === 'text' && item.preview && (
+                          <div className="mt-0.5 truncate text-[11px] text-[#8a8b90]" title={item.preview}>
+                            {item.preview}
+                          </div>
+                        )}
+
                         <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#8a8b90]">
                           <span>{size(item.size)}</span>
                           {item.status !== 'active' && (
@@ -668,6 +674,11 @@ function App() {
                           >
                             {item.name}
                           </div>
+                          {item.type === 'text' && item.preview && (
+                            <div className="mt-0.5 truncate text-[11px] text-[#8a8b90]" title={item.preview}>
+                              {item.preview}
+                            </div>
+                          )}
                           <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#8a8b90]">
                             <span>{isDir ? '文件夹' : item.type === 'text' ? '文本' : '文件'}</span>
                             <span className="text-[#d4d5da]">·</span>

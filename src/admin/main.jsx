@@ -36,7 +36,7 @@ const mockApi = {
     shares: [
       { id: '1', name: 'Design_System_Spec.pdf', type: 'file', size: 14200000, createdAt: Date.now() - 3600000, status: 'active' },
       { id: '2', name: 'UI_Icons_Export', type: 'directory', size: 48600000, createdAt: Date.now() - 10800000, status: 'active' },
-      { id: '3', name: 'Production_Env_Config', type: 'text', size: 840, createdAt: Date.now() - 86400000, status: 'active' },
+      { id: '3', name: 'Production_Env_Config', type: 'text', size: 840, createdAt: Date.now() - 86400000, status: 'active', preview: '生产环境配置清单：数据库主机 10.0.0.12，Redis 端口 6379，关闭调试模式……' },
     ],
     tunnel: { running: false, starting: false, url: '', error: null, statusText: null, progress: 0 },
   }),
@@ -163,7 +163,7 @@ function App() {
   const shareBaseUrl = data?.tunnel?.url || data?.url
   const itemUrl = item =>
     item.type === 'file'
-      ? `${shareBaseUrl}/api/shares/${encodeURIComponent(item.id)}/download`
+      ? `${shareBaseUrl}/api/shares/${encodeURIComponent(item.id)}/download/${encodeURIComponent(item.name)}`
       : `${shareBaseUrl}/?share=${encodeURIComponent(item.id)}`
 
   const saveConfig = () => action(() => api.updateSettings({ ip: config.ip, port: Number(config.port) }), '网络设置已保存')
@@ -179,7 +179,7 @@ function App() {
   const isTunnelStarting = !!data?.tunnel?.starting
   const showProgress = isTunnelStarting && typeof data?.tunnel?.progress === 'number' && data.tunnel.progress > 0 && data.tunnel.progress < 100
 
-  const filteredShares = data?.shares?.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase())) || []
+  const filteredShares = data?.shares?.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase()) || (item.preview || '').toLowerCase().includes(searchQuery.toLowerCase())) || []
 
   return (
     <div className="min-h-screen bg-[#f5f6f8] text-[#1b1c1e] selection:bg-black/10 selection:text-[#1b1c1e] font-sans">
@@ -457,6 +457,12 @@ function App() {
                           <span className="badge-red-soft py-0.5 text-[10px]">源文件缺失</span>
                         )}
                       </div>
+
+                      {item.type === 'text' && item.preview && (
+                        <div className="mt-0.5 truncate text-[11px] text-[#8a8b90]" title={item.preview}>
+                          {item.preview}
+                        </div>
+                      )}
 
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-[#8a8b90]">
                         <span>{typeLabel[item.type]}</span>
