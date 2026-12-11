@@ -11,6 +11,7 @@
   "features": [
     { "code": "localdrop", "explain": "局域网分享", "cmds": ["局域网分享", "localdrop"] },
     { "code": "share-files", "explain": "分享文件或文件夹", "cmds": [{ "type": "files", "label": "分享文件或文件夹" }] },
+    { "code": "share-images", "explain": "分享图片", "cmds": [{ "type": "files", "match": ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.bmp", "*.svg", "*.avif"], "label": "分享图片" }] },
     { "code": "share-text", "explain": "分享选中文本", "cmds": [{ "type": "over", "label": "分享选中文本" }] }
   ]
 }

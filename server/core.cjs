@@ -7,10 +7,13 @@ const https = require('node:https')
 const crypto = require('node:crypto')
 const { spawn, execSync } = require('node:child_process')
 const { pipeline } = require('node:stream/promises')
+const { Transform } = require('node:stream')
 
 const MAX_UPLOAD = 1024 * 1024 * 1024
 const MAX_TEXT = 1024 * 1024
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' }
+const MAX_BROWSE_ENTRIES = 10000
+const MAX_ARCHIVE_ENTRIES = 20000
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif' }
 
 function addresses() {
   return Object.entries(os.networkInterfaces()).flatMap(([name, list]) => (list || [])
@@ -22,10 +25,8 @@ function safeName(value) {
   return String(value || '未命名').replace(/[\\/\x00-\x1f\x7f<>:"|?*]/g, '_').replace(/^\.+$/, '_').slice(0, 180).trim() || '未命名'
 }
 
-function publicShare(item, includeDownloadToken = false) {
-  const value = { id: item.id, type: item.type, name: item.name, size: item.size || 0, createdAt: item.createdAt, status: item.status || 'active' }
-  if (includeDownloadToken && item.type === 'file') value.downloadToken = item.downloadToken
-  return value
+function publicShare(item) {
+  return { id: item.id, type: item.type, name: item.name, size: item.size || 0, createdAt: item.createdAt, status: item.status || 'active' }
 }
 
 function json(res, code, value) {
@@ -277,6 +278,176 @@ async function resolveShared(item, parts) {
   return { target, stat: await fsp.stat(target) }
 }
 
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1)
+    table[n] = c >>> 0
+  }
+  return table
+})()
+
+// 边读边算 CRC32 的 Transform，输出与输入完全一致，供打包 ZIP 时流式使用
+class Crc32Transform extends Transform {
+  constructor() { super(); this.crc32 = 0xFFFFFFFF }
+  _transform(chunk, encoding, callback) {
+    let c = this.crc32
+    for (let i = 0; i < chunk.length; i++) c = CRC32_TABLE[(c ^ chunk[i]) & 0xFF] ^ (c >>> 8)
+    this.crc32 = c >>> 0
+    callback(null, chunk)
+  }
+}
+
+function dosDateTime(date) {
+  const year = Math.max(1980, date.getFullYear())
+  return {
+    time: (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2),
+    date: ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate()
+  }
+}
+
+function buildLocalZipHeader(nameBuf, dos) {
+  const header = Buffer.alloc(30)
+  header.writeUInt32LE(0x04034B50, 0) // 本地文件头签名
+  header.writeUInt16LE(20, 4) // 解压所需版本
+  header.writeUInt16LE(0x0808, 6) // data descriptor | UTF-8 文件名
+  header.writeUInt16LE(0, 8) // stored，不压缩
+  header.writeUInt16LE(dos.time, 10)
+  header.writeUInt16LE(dos.date, 12)
+  header.writeUInt32LE(0, 14) // crc/sizes 先置 0，由 data descriptor 后补
+  header.writeUInt32LE(0, 18)
+  header.writeUInt32LE(0, 22)
+  header.writeUInt16LE(nameBuf.length, 26)
+  header.writeUInt16LE(0, 28)
+  return header
+}
+
+function buildZipDataDescriptor(crc, size) {
+  const buffer = Buffer.alloc(16)
+  buffer.writeUInt32LE(0x08074B50, 0)
+  buffer.writeUInt32LE(crc, 4)
+  buffer.writeUInt32LE(size, 8)
+  buffer.writeUInt32LE(size, 12)
+  return buffer
+}
+
+function buildCentralZipHeader(entry) {
+  const header = Buffer.alloc(46)
+  header.writeUInt32LE(0x02014B50, 0) // 中央目录头签名
+  header.writeUInt16LE(20, 4)
+  header.writeUInt16LE(20, 6)
+  header.writeUInt16LE(0x0808, 8)
+  header.writeUInt16LE(0, 10)
+  header.writeUInt16LE(entry.time, 12)
+  header.writeUInt16LE(entry.date, 14)
+  header.writeUInt32LE(entry.crc, 16)
+  header.writeUInt32LE(entry.size, 20)
+  header.writeUInt32LE(entry.size, 24)
+  header.writeUInt16LE(entry.name.length, 28)
+  header.writeUInt16LE(0, 30)
+  header.writeUInt16LE(0, 32)
+  header.writeUInt16LE(0, 34)
+  header.writeUInt16LE(0, 36)
+  header.writeUInt32LE(0, 38)
+  header.writeUInt32LE(entry.localOffset, 42)
+  return header
+}
+
+function buildZipEocd(count, centralSize, centralOffset) {
+  const buffer = Buffer.alloc(22)
+  buffer.writeUInt32LE(0x06054B50, 0) // EOCD 签名
+  buffer.writeUInt16LE(0, 4)
+  buffer.writeUInt16LE(0, 6)
+  buffer.writeUInt16LE(count, 8)
+  buffer.writeUInt16LE(count, 10)
+  buffer.writeUInt32LE(centralSize, 12)
+  buffer.writeUInt32LE(centralOffset, 16)
+  buffer.writeUInt16LE(0, 20)
+  return buffer
+}
+
+const ABORT_ZIP = Object.assign(new Error('下载已取消'), { code: 'ABORTED' })
+
+// 把 baseDir（已 realpath 且在 root 之内）流式打包为 ZIP 写入 res，不把文件读进内存
+async function pipeDirectoryZip(res, root, baseDir) {
+  let aborted = false
+  res.once('close', () => { aborted = true })
+  const central = []
+  let offset = 0
+  let entryCount = 0
+
+  function writeChunk(chunk) {
+    return new Promise((resolve, reject) => {
+      if (res.destroyed || res.writableEnded) return reject(ABORT_ZIP)
+      if (res.write(chunk)) return resolve()
+      const cleanup = () => { res.off('drain', onDrain); res.off('error', onError); res.off('close', onClose) }
+      const onDrain = () => { cleanup(); resolve() }
+      const onError = error => { cleanup(); reject(error) }
+      const onClose = () => { cleanup(); reject(ABORT_ZIP) }
+      res.once('drain', onDrain)
+      res.once('error', onError)
+      res.once('close', onClose)
+    })
+  }
+
+  async function writeEntry(abs, st) {
+    const name = Buffer.from(path.relative(root, abs).split(path.sep).join('/'), 'utf8')
+    const dos = dosDateTime(st.mtime)
+    const localOffset = offset
+    res.write(buildLocalZipHeader(name, dos))
+    res.write(name)
+    offset += 30 + name.length
+    const fileStream = fs.createReadStream(abs)
+    const crcStream = fileStream.pipe(new Crc32Transform())
+    let size = 0
+    try {
+      for await (const chunk of crcStream) {
+        if (aborted) throw ABORT_ZIP
+        await writeChunk(chunk)
+        size += chunk.length
+      }
+    } finally {
+      fileStream.destroy()
+      crcStream.destroy()
+    }
+    const crc = (~crcStream.crc32) >>> 0
+    res.write(buildZipDataDescriptor(crc, size))
+    offset += size + 16
+    central.push({ name, crc, size, time: dos.time, date: dos.date, localOffset })
+  }
+
+  async function walk(absDir) {
+    if (aborted || entryCount >= MAX_ARCHIVE_ENTRIES) return
+    let names
+    try { names = await fsp.readdir(absDir, { withFileTypes: true }) } catch { return }
+    for (const entry of names) {
+      if (aborted) throw ABORT_ZIP
+      if (entryCount >= MAX_ARCHIVE_ENTRIES) return
+      let realAbs
+      try { realAbs = await fsp.realpath(path.join(absDir, entry.name)) } catch { continue }
+      if (!inside(root, realAbs)) continue // 逃逸出分享根的符号链接跳过
+      let st
+      try { st = await fsp.stat(realAbs) } catch { continue }
+      if (st.isDirectory()) await walk(realAbs)
+      else if (st.isFile()) {
+        await writeEntry(realAbs, st)
+        entryCount++
+      }
+    }
+  }
+
+  await walk(baseDir)
+  const centralOffset = offset
+  for (const entry of central) {
+    res.write(buildCentralZipHeader(entry))
+    res.write(entry.name)
+    offset += 46 + entry.name.length
+  }
+  res.write(buildZipEocd(central.length, offset - centralOffset, centralOffset))
+  res.end()
+}
+
 class LocalDrop {
   constructor({ dataDir, siteDir, spawnImpl = spawn, cloudflaredModule = null }) {
     this.dataDir = dataDir
@@ -290,11 +461,6 @@ class LocalDrop {
     saved.settings = saved.settings || {}
     delete saved.settings.passwordHash // 旧版本的站点密码已随功能一并移除
     this.state = { settings: { port: 43881, ip: addresses()[0]?.address || '127.0.0.1', autoStart: false, allowUpload: false, ...saved.settings }, shares: saved.shares || [] }
-    let changed = false
-    for (const item of this.state.shares) {
-      if (item.type === 'file' && !item.downloadToken) { item.downloadToken = crypto.randomBytes(24).toString('hex'); changed = true }
-    }
-    if (changed) this.persist()
     this.server = null
     this.tunnel = null
     this.tunnelUrl = null
@@ -322,7 +488,7 @@ class LocalDrop {
           else size = item.type === 'file' ? stat.size : 0
         } catch { status = 'missing' }
       }
-      return publicShare({ ...item, status, size }, true)
+      return publicShare({ ...item, status, size })
     }))
     const settings = this.state.settings
     return { settings: { ...settings }, shares, running: !!this.server, addresses: addresses(), url: this.server ? `http://${settings.ip}:${settings.port}` : null, tunnel: { running: !!this.tunnel, starting: this.tunnelStarting, url: this.tunnelUrl, error: this.tunnelError, statusText: this.tunnelStatusText, progress: this.tunnelProgress } }
@@ -343,7 +509,7 @@ class LocalDrop {
       const stat = await fsp.stat(sourcePath)
       const type = stat.isDirectory() ? 'directory' : stat.isFile() ? 'file' : null
       if (!type) throw new Error(`不支持此文件类型：${path.basename(sourcePath)}`)
-      const item = { id: crypto.randomUUID(), type, name: safeName(path.basename(sourcePath)), sourcePath, size: stat.isFile() ? stat.size : 0, downloadToken: type === 'file' ? crypto.randomBytes(24).toString('hex') : undefined, createdAt: new Date().toISOString() }
+      const item = { id: crypto.randomUUID(), type, name: safeName(path.basename(sourcePath)), sourcePath, size: stat.isFile() ? stat.size : 0, createdAt: new Date().toISOString() }
       this.state.shares.unshift(item)
       added.push(publicShare(item))
     }
@@ -608,10 +774,10 @@ class LocalDrop {
     if (pathname.startsWith('/api/')) {
       if (pathname === '/api/shares' && req.method === 'GET') {
         const snap = await this.snapshot()
-        return json(res, 200, { shares: snap.shares.map(({ downloadToken, ...item }) => item), allowUpload: snap.settings.allowUpload })
+        return json(res, 200, { shares: snap.shares, allowUpload: snap.settings.allowUpload })
       }
       if (pathname === '/api/uploads' && req.method === 'POST') return this.upload(req, res, url)
-      const match = /^\/api\/shares\/([a-f0-9-]+)\/(content|browse|download)$/.exec(pathname)
+      const match = /^\/api\/shares\/([a-f0-9-]+)\/(content|browse|download|view|archive)$/.exec(pathname)
       if (match && req.method === 'GET') return this.shareRequest(req, res, match[1], match[2], url)
       return json(res, 404, { error: '接口不存在' })
     }
@@ -634,16 +800,56 @@ class LocalDrop {
     }
     if (action === 'browse') {
       if (!stat.isDirectory()) return json(res, 400, { error: '不是文件夹' })
-      const entries = await fsp.readdir(target, { withFileTypes: true })
+      const realRoot = await fsp.realpath(item.sourcePath)
+      let entries = await fsp.readdir(target, { withFileTypes: true })
+      if (entries.length > MAX_BROWSE_ENTRIES) entries = entries.slice(0, MAX_BROWSE_ENTRIES)
       const result = await Promise.all(entries.map(async entry => {
         try {
           const resolved = await fsp.realpath(path.join(target, entry.name))
-          if (!inside(await fsp.realpath(item.sourcePath), resolved)) return null
+          if (!inside(realRoot, resolved)) return null
           const s = await fsp.stat(resolved)
           return (s.isFile() || s.isDirectory()) ? { name: entry.name, type: s.isDirectory() ? 'directory' : 'file', size: s.isFile() ? s.size : 0, modifiedAt: s.mtime.toISOString() } : null
         } catch { return null }
       }))
       return json(res, 200, { name: parts.at(-1) || item.name, entries: result.filter(Boolean).sort((a, b) => a.type === b.type ? a.name.localeCompare(b.name, 'zh') : a.type === 'directory' ? -1 : 1) })
+    }
+    if (action === 'view') {
+      if (!stat.isFile()) return json(res, 400, { error: '不是可预览的文件' })
+      const ext = path.extname(target).toLowerCase()
+      const encoded = encodeURIComponent(path.basename(target)).replace(/['()]/g, escape)
+      const isSvg = ext === '.svg' // svg 内联可能携带脚本，强制下载防存储型 XSS
+      res.writeHead(200, {
+        'Content-Type': isSvg ? 'application/octet-stream' : (MIME[ext] || 'application/octet-stream'),
+        'Content-Disposition': `${isSvg ? 'attachment' : 'inline'}; filename*=UTF-8''${encoded}`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      })
+      const stream = fs.createReadStream(target)
+      stream.once('error', error => {
+        if (!res.headersSent) json(res, error.code === 'ENOENT' ? 404 : 500, { error: '文件不存在或分享源已失效' })
+        else res.destroy()
+      })
+      stream.pipe(res)
+      return
+    }
+    if (action === 'archive') {
+      if (!stat.isDirectory()) return json(res, 400, { error: '不是文件夹' })
+      const zipName = `${parts.at(-1) || item.name}.zip`
+      const encoded = encodeURIComponent(zipName).replace(/['()]/g, escape)
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename*=UTF-8''${encoded}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store'
+      })
+      try {
+        const root = await fsp.realpath(item.sourcePath)
+        await pipeDirectoryZip(res, root, target)
+      } catch (error) {
+        if (!res.headersSent) json(res, Number.isInteger(error.code) ? error.code : 500, { error: error.message || '服务处理失败' })
+        else res.destroy()
+      }
+      return
     }
     if (action !== 'download' || !stat.isFile()) return json(res, 400, { error: '不是可下载的文件' })
     const filename = path.basename(target)
@@ -695,12 +901,11 @@ class LocalDrop {
       name: path.basename(target),
       sourcePath: target,
       size,
-      downloadToken: crypto.randomBytes(24).toString('hex'),
       createdAt: new Date().toISOString(),
     }
     this.state.shares.unshift(item)
     this.persist()
-    return json(res, 201, { ...publicShare(item, true) })
+    return json(res, 201, publicShare(item))
   }
 
   async staticFile(pathname, res, head) {

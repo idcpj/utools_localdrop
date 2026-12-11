@@ -32,7 +32,7 @@ const mockApi = {
     ],
     url: 'http://192.168.1.108:53317',
     shares: [
-      { id: '1', name: 'Design_System_Spec.pdf', type: 'file', size: 14200000, createdAt: Date.now() - 3600000, status: 'active', downloadToken: 'tok1' },
+      { id: '1', name: 'Design_System_Spec.pdf', type: 'file', size: 14200000, createdAt: Date.now() - 3600000, status: 'active' },
       { id: '2', name: 'UI_Icons_Export', type: 'directory', size: 48600000, createdAt: Date.now() - 10800000, status: 'active' },
       { id: '3', name: 'Production_Env_Config', type: 'text', size: 840, createdAt: Date.now() - 86400000, status: 'active' },
     ],
@@ -80,11 +80,19 @@ function App() {
       setPending(value)
       if (value?.type === 'files' && value.status === 'done') refresh().catch(() => {})
     })
-    const timer = setInterval(() => refresh().catch(() => {}), 5000)
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      refresh().catch(() => {})
+    }, 5000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh().catch(() => {})
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     if (api.startError) setNotice(api.startError)
     return () => {
       off()
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
 
@@ -143,7 +151,7 @@ function App() {
   const shareBaseUrl = data?.tunnel?.url || data?.url
   const itemUrl = item =>
     item.type === 'file'
-      ? `${shareBaseUrl}/api/shares/${encodeURIComponent(item.id)}/download?token=${encodeURIComponent(item.downloadToken)}`
+      ? `${shareBaseUrl}/api/shares/${encodeURIComponent(item.id)}/download`
       : `${shareBaseUrl}/?share=${encodeURIComponent(item.id)}`
 
   const saveConfig = () => action(() => api.updateSettings({ ip: config.ip, port: Number(config.port) }), '网络设置已保存')

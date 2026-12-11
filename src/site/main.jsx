@@ -36,6 +36,13 @@ function contentUrl(id, action, parts = []) {
   return url.toString()
 }
 
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'avif'])
+
+function isImageName(name) {
+  const i = name.lastIndexOf('.')
+  return i >= 0 && IMAGE_EXTS.has(name.slice(i + 1).toLowerCase())
+}
+
 function App() {
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
@@ -57,7 +64,7 @@ function App() {
     }
   })
   const [upload, setUpload] = useState(null)
-  const [download, setDownload] = useState(null)
+  const [lightbox, setLightbox] = useState(null)
   const inputRef = useRef(null)
   const searchInputRef = useRef(null)
 
@@ -126,6 +133,19 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [selected])
 
+  // Lightbox ESC 关闭（打开时拦截冒泡，避免影响其他状态）
+  useEffect(() => {
+    if (!lightbox) return
+    const handleLightboxKeyDown = e => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setLightbox(null)
+      }
+    }
+    window.addEventListener('keydown', handleLightboxKeyDown)
+    return () => window.removeEventListener('keydown', handleLightboxKeyDown)
+  }, [lightbox])
+
   async function open(item) {
     setError('')
     setSelected(item)
@@ -162,39 +182,14 @@ function App() {
     history.replaceState(null, '', '/')
   }
 
-  async function downloadFile(url, name) {
-    setError('')
-    setDownload({ name, loaded: 0, total: 0, progress: 0 })
-    try {
-      const response = await fetch(url)
-      if (!response.ok) {
-        const value = await response.json().catch(() => ({}))
-        throw new Error(value.error || '下载失败')
-      }
-      const total = Number(response.headers.get('content-length')) || 0
-      const reader = response.body?.getReader()
-      if (!reader) throw new Error('当前浏览器不支持流式传输下载')
-      const chunks = []
-      let loaded = 0
-      while (true) {
-        const part = await reader.read()
-        if (part.done) break
-        chunks.push(part.value)
-        loaded += part.value.byteLength
-        setDownload({ name, loaded, total, progress: total ? Math.round((loaded / total) * 100) : 0 })
-      }
-      const blob = new Blob(chunks)
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(blob)
-      link.download = name
-      link.click()
-      URL.revokeObjectURL(link.href)
-      setDownload({ name, loaded, total: total || loaded, progress: 100, done: true })
-      showToast('下载已完成')
-    } catch (e) {
-      setError(e.message)
-      setDownload(null)
-    }
+  function downloadFile(url, name) {
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    showToast('已开始下载')
   }
 
   function uploadFiles(files) {
@@ -269,6 +264,22 @@ function App() {
             <Check size={11} strokeWidth={3} />
           </span>
           <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Image Lightbox Preview */}
+      {lightbox && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 p-6"
+          onClick={() => setLightbox(null)}
+        >
+          <img
+            src={lightbox.url}
+            alt={lightbox.name}
+            className="max-h-[80vh] max-w-full rounded-lg object-contain shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          />
+          <div className="mt-3 max-w-md truncate text-xs text-white/80">{lightbox.name}</div>
         </div>
       )}
 
@@ -444,11 +455,10 @@ function App() {
                 <div className="mt-6 flex justify-center gap-3">
                   <button
                     className="btn btn-primary px-5 py-2 h-9 text-xs font-semibold"
-                    disabled={!!download && !download.done}
                     onClick={() => downloadFile(contentUrl(selected.id, 'download'), selected.name)}
                   >
                     <Download size={14} />
-                    <span>{download?.done ? '重新下载' : '立即下载'}</span>
+                    <span>立即下载</span>
                   </button>
                 </div>
               </section>
@@ -457,9 +467,18 @@ function App() {
             {/* 3. Directory Browser */}
             {selected.type === 'directory' && (
               <section className="raycast-card overflow-hidden">
-                <div className="border-b border-[#e4e5e9] bg-[#f9fafb] px-4 py-2.5 text-xs text-[#8a8b90] flex items-center justify-between">
-                  <span>当前路径: ~/{[selected.name, ...parts].join('/')}</span>
-                  <span>{entries.length} 个子项</span>
+                <div className="border-b border-[#e4e5e9] bg-[#f9fafb] px-4 py-2.5 text-xs text-[#8a8b90] flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="truncate">当前路径: ~/{[selected.name, ...parts].join('/')}</span>
+                    <span className="shrink-0">{entries.length} 个子项</span>
+                  </div>
+                  <button
+                    className="btn btn-secondary h-7 text-xs shrink-0"
+                    onClick={() => window.location.assign(contentUrl(selected.id, 'archive', parts))}
+                  >
+                    <Download size={13} />
+                    <span>打包下载 ZIP</span>
+                  </button>
                 </div>
 
                 {entries.length ? (
@@ -467,18 +486,31 @@ function App() {
                     {entries.map(entry => {
                       const isDir = entry.type === 'directory'
                       const next = [...parts, entry.name]
+                      const isImage = !isDir && isImageName(entry.name)
+                      const viewUrl = isImage ? contentUrl(selected.id, 'view', next) : ''
                       return (
                         <div
                           key={entry.name}
-                          className="group flex items-center gap-3 px-4 py-3 transition hover:bg-[#f5f6f8]"
+                          onClick={isImage ? () => setLightbox({ name: entry.name, url: viewUrl }) : undefined}
+                          className={`group flex items-center gap-3 px-4 py-3 transition hover:bg-[#f5f6f8] ${
+                            isImage ? 'cursor-pointer' : ''
+                          }`}
                         >
-                          <div
-                            className={`app-icon-tile h-8 w-8 ${
-                              isDir ? 'bg-[#d97706]/10 text-[#d97706]' : 'bg-[#2f81f7]/10 text-[#2f81f7]'
-                            } border-none`}
-                          >
-                            {isDir ? <Folder size={16} /> : <File size={16} />}
-                          </div>
+                          {isImage ? (
+                            <img
+                              src={viewUrl}
+                              alt={entry.name}
+                              className="h-8 w-8 shrink-0 rounded border border-[#e4e5e9] object-cover"
+                            />
+                          ) : (
+                            <div
+                              className={`app-icon-tile h-8 w-8 ${
+                                isDir ? 'bg-[#d97706]/10 text-[#d97706]' : 'bg-[#2f81f7]/10 text-[#2f81f7]'
+                              } border-none`}
+                            >
+                              {isDir ? <Folder size={16} /> : <File size={16} />}
+                            </div>
+                          )}
 
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-semibold text-[#1b1c1e]">
@@ -500,8 +532,10 @@ function App() {
                           ) : (
                             <button
                               className="btn btn-ghost px-2.5 py-1 h-7 text-xs text-[#8a8b90] hover:text-[#1b1c1e]"
-                              disabled={!!download && !download.done}
-                              onClick={() => downloadFile(contentUrl(selected.id, 'download', next), entry.name)}
+                              onClick={e => {
+                                e.stopPropagation()
+                                downloadFile(contentUrl(selected.id, 'download', next), entry.name)
+                              }}
                             >
                               <Download size={13} />
                               <span>下载</span>
@@ -669,27 +703,6 @@ function App() {
                 })}
               </div>
             )}
-          </div>
-        )}
-
-        {/* Floating Download Stream HUD */}
-        {download && (
-          <div className="raycast-card mt-6 p-4 border border-[#e4e5e9] shadow-raycast-hud">
-            <div className="mb-2 flex items-center justify-between gap-3 text-xs">
-              <span className="font-semibold text-[#1b1c1e] truncate">{download.name}</span>
-              <span className="font-mono text-[#8a8b90]">
-                {download.total ? `${size(download.loaded)} / ${size(download.total)}` : size(download.loaded)}
-              </span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-[#ececf0]">
-              <div
-                className="h-full rounded-full bg-[#1b1c1e] transition-all duration-150"
-                style={{ width: `${download.progress}%` }}
-              />
-            </div>
-            <div className="mt-2 text-[11px] text-[#8a8b90]">
-              {download.done ? '下载完成' : download.total ? `${download.progress}% · 传输中` : '正在传输数据…'}
-            </div>
           </div>
         )}
 

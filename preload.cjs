@@ -16,7 +16,7 @@ function filePaths(payload) {
 }
 
 utoolsApi?.onPluginEnter?.(({ code, type, payload }) => {
-  if (code === 'share-files' || type === 'files') {
+  if (type === 'files') {
     const paths = filePaths(payload)
     pending = { type: 'files', paths, status: 'processing' }
     notify()
