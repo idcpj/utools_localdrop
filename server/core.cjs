@@ -3,9 +3,8 @@ const fsp = require('node:fs/promises')
 const path = require('node:path')
 const os = require('node:os')
 const http = require('node:http')
-const https = require('node:https')
 const crypto = require('node:crypto')
-const { spawn, execSync } = require('node:child_process')
+const { spawn } = require('node:child_process')
 const { pipeline } = require('node:stream/promises')
 const { Transform } = require('node:stream')
 
@@ -67,212 +66,6 @@ function decodeSegments(raw) {
     return decoded
   })
 }
-
-// A failed/interrupted GitHub download can leave a file that starts with MZ/PE
-// but is still not executable. Windows reports that case as "not a valid
-// application", so validate the PE layout before handing it to spawn().
-async function validWindowsExecutable(file) {
-  const stat = await fsp.stat(file).catch(() => null)
-  if (!stat?.isFile() || stat.size < 1024) return false
-  const handle = await fsp.open(file, 'r').catch(() => null)
-  if (!handle) return false
-  try {
-    const header = Buffer.alloc(Math.min(stat.size, 4096))
-    await handle.read(header, 0, header.length, 0)
-    if (header[0] !== 0x4d || header[1] !== 0x5a) return false
-    const peOffset = header.readUInt32LE(0x3c)
-    if (peOffset < 0x40 || peOffset + 24 > stat.size) return false
-    const required = peOffset + 24
-    if (required > header.length) {
-      const expanded = Buffer.alloc(Math.min(stat.size, required + 256))
-      await handle.read(expanded, 0, expanded.length, 0)
-      return validPeBuffer(expanded, stat.size)
-    }
-    return validPeBuffer(header, stat.size)
-  } finally {
-    await handle.close().catch(() => {})
-  }
-}
-
-function validPeBuffer(buffer, fileSize) {
-  const peOffset = buffer.readUInt32LE(0x3c)
-  if (peOffset + 24 > buffer.length || buffer.toString('ascii', peOffset, peOffset + 4) !== 'PE\0\0') return false
-  const machine = buffer.readUInt16LE(peOffset + 4)
-  const expectedMachine = process.arch === 'ia32' ? 0x14c : process.arch === 'arm64' ? 0xaa64 : 0x8664
-  if (machine !== expectedMachine) return false
-  const sections = buffer.readUInt16LE(peOffset + 6)
-  const optionalSize = buffer.readUInt16LE(peOffset + 20)
-  const optionalOffset = peOffset + 24
-  if (!sections || optionalOffset + optionalSize > buffer.length) return false
-  const optionalMagic = buffer.readUInt16LE(optionalOffset)
-  if ((machine === 0x14c && optionalMagic !== 0x10b) || (machine !== 0x14c && optionalMagic !== 0x20b)) return false
-  const sectionOffset = optionalOffset + optionalSize
-  if (sectionOffset + sections * 40 > buffer.length) return false
-  for (let index = 0; index < sections; index++) {
-    const offset = sectionOffset + index * 40
-    const rawSize = buffer.readUInt32LE(offset + 16)
-    const rawOffset = buffer.readUInt32LE(offset + 20)
-    if (rawSize && (rawOffset < 512 || rawOffset + rawSize > fileSize)) return false
-  }
-  return true
-}
-
-const GITHUB_DOWNLOAD_BASE = 'https://github.com/cloudflare/cloudflared/releases/latest/download/'
-const MIRROR_PREFIXES = [
-  'https://ghfast.top/',
-  'https://ghproxy.net/',
-  '' // 官方 GitHub 源直连兜底
-]
-
-function getCloudflaredFileName() {
-  const platform = process.platform
-  const arch = process.arch
-  if (platform === 'win32') {
-    return arch === 'ia32' ? 'cloudflared-windows-386.exe' : 'cloudflared-windows-amd64.exe'
-  }
-  if (platform === 'darwin') {
-    return arch === 'arm64' ? 'cloudflared-darwin-arm64.tgz' : 'cloudflared-darwin-amd64.tgz'
-  }
-  if (platform === 'linux') {
-    const map = { arm64: 'cloudflared-linux-arm64', arm: 'cloudflared-linux-arm', x64: 'cloudflared-linux-amd64', ia32: 'cloudflared-linux-386' }
-    return map[arch] || 'cloudflared-linux-amd64'
-  }
-  throw new Error(`不支持的系统平台: ${platform}`)
-}
-
-function fetchWithRedirect(initialUrl, maxRedirects = 5, timeoutMs = 25000) {
-  return new Promise((resolve, reject) => {
-    const doRequest = (currentUrl, redirectsLeft) => {
-      let parsed
-      try { parsed = new URL(currentUrl) } catch (err) { return reject(err) }
-      const client = parsed.protocol === 'http:' ? http : https
-      const req = client.get(currentUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': '*/*'
-        }
-      }, res => {
-        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-          res.resume()
-          if (redirectsLeft <= 0) return reject(new Error('重定向次数过多'))
-          const nextUrl = new URL(res.headers.location, currentUrl).toString()
-          return doRequest(nextUrl, redirectsLeft - 1)
-        }
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          res.resume()
-          return reject(new Error(`HTTP 响应码异常：${res.statusCode}`))
-        }
-        resolve(res)
-      })
-      req.on('error', reject)
-      req.setTimeout(timeoutMs, () => {
-        req.destroy(new Error(`连接超时（${timeoutMs}ms）`))
-      })
-    }
-    doRequest(initialUrl, maxRedirects)
-  })
-}
-
-async function downloadFileWithProgress(url, tempFile, onProgress) {
-  const res = await fetchWithRedirect(url)
-  const total = parseInt(res.headers['content-length'], 10) || 0
-  let received = 0
-  const out = fs.createWriteStream(tempFile)
-
-  await new Promise((resolve, reject) => {
-    let timer = null
-    const resetTimer = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        res.destroy(new Error('下载传输停滞超时'))
-      }, 30000)
-    }
-    resetTimer()
-
-    res.on('data', chunk => {
-      received += chunk.length
-      resetTimer()
-      if (total > 0 && onProgress) {
-        const percent = Math.min(99, Math.floor((received / total) * 100))
-        onProgress(percent, received, total)
-      }
-    })
-    res.pipe(out)
-    out.on('finish', () => {
-      clearTimeout(timer)
-      out.close(resolve)
-    })
-    const fail = err => {
-      clearTimeout(timer)
-      out.close(() => { fsp.rm(tempFile, { force: true }).catch(() => {}) })
-      reject(err)
-    }
-    res.on('error', fail)
-    out.on('error', fail)
-  })
-}
-
-async function downloadCloudflaredWithMirrors(executable, { onStatus, onProgress } = {}) {
-  const fileName = getCloudflaredFileName()
-  const dir = path.dirname(executable)
-  await fsp.mkdir(dir, { recursive: true })
-  let downloaded = false
-  let lastError = null
-  const tempFile = `${executable}.${Date.now()}.tmp`
-
-  for (let index = 0; index < MIRROR_PREFIXES.length; index++) {
-    const prefix = MIRROR_PREFIXES[index]
-    const downloadUrl = `${prefix}${GITHUB_DOWNLOAD_BASE}${fileName}`
-    const sourceLabel = prefix ? `国内镜像源 #${index + 1}` : 'GitHub 官方源'
-    try {
-      if (onStatus) onStatus(`正在通过 ${sourceLabel} 下载公网组件 (约50MB)…`)
-      if (onProgress) onProgress(0, 0, 0)
-      await downloadFileWithProgress(downloadUrl, tempFile, onProgress)
-
-      if (process.platform === 'darwin') {
-        execSync(`tar -xzf "${path.basename(tempFile)}"`, { cwd: dir })
-        await fsp.rm(tempFile, { force: true }).catch(() => {})
-        const extracted = path.join(dir, 'cloudflared')
-        await fsp.rename(extracted, executable)
-      } else {
-        await fsp.rename(tempFile, executable)
-      }
-
-      if (process.platform === 'win32') {
-        const isValid = await validWindowsExecutable(executable)
-        if (isValid) {
-          downloaded = true
-          break
-        } else {
-          await fsp.rm(executable, { force: true }).catch(() => {})
-          throw new Error('下载文件校验失败（PE 结构不完整）')
-        }
-      } else {
-        await fsp.chmod(executable, 0o755).catch(() => {})
-        const stat = await fsp.stat(executable).catch(() => null)
-        if (stat?.isFile() && stat.size >= 1024) {
-          downloaded = true
-          break
-        } else {
-          await fsp.rm(executable, { force: true }).catch(() => {})
-          throw new Error('下载文件校验失败（文件大小异常）')
-        }
-      }
-    } catch (err) {
-      lastError = err
-      await fsp.rm(tempFile, { force: true }).catch(() => {})
-    }
-  }
-
-  if (!downloaded) {
-    const binName = path.basename(executable)
-    throw new Error(
-      `cloudflared 下载失败（已尝试加速镜像与官方源）：${lastError?.message || '下载超时或不可用'}。` +
-      `离线方案：您可以访问 https://github.com/cloudflare/cloudflared/releases 下载 ${fileName}，重命名为 ${binName} 后放入：${dir}`
-    )
-  }
-}
-
 
 async function resolveShared(item, parts) {
   const root = await fsp.realpath(item.sourcePath)
@@ -457,11 +250,12 @@ async function pipeDirectoryZip(res, root, baseDir) {
 }
 
 class QuickBridge {
-  constructor({ dataDir, siteDir, spawnImpl = spawn, cloudflaredModule = null }) {
+  // 安全合规：公网隧道所需的 cloudflared 不随包发布、也不运行时下载，
+  // 必须由用户自行安装并在设置中明确指定可执行文件路径（settings.tunnelBinary）。
+  constructor({ dataDir, siteDir, spawnImpl = spawn }) {
     this.dataDir = dataDir
     this.siteDir = siteDir
     this.spawnImpl = spawnImpl
-    this.cloudflaredModule = cloudflaredModule
     fs.mkdirSync(dataDir, { recursive: true })
     this.file = path.join(dataDir, 'state.json')
     this.uploadsDir = path.join(dataDir, 'uploads')
@@ -469,7 +263,7 @@ class QuickBridge {
     try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
     saved.settings = saved.settings || {}
     delete saved.settings.passwordHash // 旧版本的站点密码已随功能一并移除
-    this.state = { settings: { port: 43881, ip: addresses()[0]?.address || '127.0.0.1', autoStart: false, allowUpload: false, ...saved.settings }, shares: saved.shares || [] }
+    this.state = { settings: { port: 43881, ip: addresses()[0]?.address || '127.0.0.1', autoStart: false, allowUpload: false, tunnelBinary: null, ...saved.settings }, shares: saved.shares || [] }
     this.server = null
     this.tunnel = null
     this.tunnelUrl = null
@@ -602,6 +396,15 @@ class QuickBridge {
     }
     if (patch.autoStart !== undefined) this.state.settings.autoStart = !!patch.autoStart
     if (patch.allowUpload !== undefined) this.state.settings.allowUpload = !!patch.allowUpload
+    if (patch.tunnelBinary !== undefined) {
+      if (patch.tunnelBinary === null || patch.tunnelBinary === '') {
+        this.state.settings.tunnelBinary = null
+      } else {
+        const binaryPath = String(patch.tunnelBinary)
+        if (binaryPath.length > 1024 || binaryPath.includes('\0')) throw new Error('cloudflared 路径无效')
+        this.state.settings.tunnelBinary = binaryPath
+      }
+    }
     if (this.server && (old.ip !== this.state.settings.ip || old.port !== this.state.settings.port)) {
       await this.stop()
       try { await this.start() } catch (error) {
@@ -644,51 +447,24 @@ class QuickBridge {
     const generation = ++this.tunnelGeneration
     this.tunnelStarting = true
     this.tunnelError = null
-    this.tunnelStatusText = '正在准备启动公网隧道…'
+    this.tunnelStatusText = '正在启动公网隧道…'
     this.tunnelProgress = 0
     this.tunnelPromise = (async () => {
       if (!this.server) await this.start()
-      const binName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'
-      const executable = path.join(this.dataDir, 'bin', binName)
-      await fsp.mkdir(path.dirname(executable), { recursive: true })
 
-      const isWin = process.platform === 'win32'
-      const checkValid = async () => {
-        if (isWin) return validWindowsExecutable(executable)
-        const stat = await fsp.stat(executable).catch(() => null)
-        return !!stat?.isFile() && stat.size >= 1024
+      // 用户自行安装并在设置中明确指定的 cloudflared 可执行文件。
+      // 本插件不附带、不下载、不校验外部二进制，只要求该路径存在一个普通文件。
+      const executable = this.state.settings.tunnelBinary
+      if (!executable) {
+        throw new Error('未配置 cloudflared 可执行文件：请先自行安装 cloudflared，再在「设置 → 公网隧道」中选择该程序')
       }
-
-      let isValid = await checkValid()
-      if (!isValid) {
-        if (this.cloudflaredModule && typeof this.cloudflaredModule.install === 'function') {
-          let installed = false
-          let lastInstallError = null
-          for (let attempt = 1; attempt <= 3 && !installed; attempt++) {
-            await fsp.rm(executable, { force: true }).catch(() => {})
-            try { await this.cloudflaredModule.install(executable) } catch (error) { lastInstallError = error }
-            installed = await checkValid()
-          }
-          if (!installed && lastInstallError) throw new Error(`cloudflared 下载失败：${lastInstallError.message || lastInstallError}`)
-        } else {
-          this.tunnelStatusText = '正在准备下载公网组件…'
-          this.tunnelProgress = 0
-          await downloadCloudflaredWithMirrors(executable, {
-            onStatus: text => {
-              this.tunnelStatusText = text
-            },
-            onProgress: (percent) => {
-              this.tunnelProgress = percent
-              this.tunnelStatusText = `正在下载公网组件 (${percent}%)…`
-            }
-          })
-        }
+      const binaryStat = await fsp.stat(executable).catch(() => null)
+      if (!binaryStat?.isFile()) {
+        throw new Error(`找不到 cloudflared 可执行文件：${executable}，请在设置中重新选择`)
       }
 
       if (generation !== this.tunnelGeneration || !this.server) throw new Error('公网隧道启动已取消')
-      const validExecutable = await checkValid()
-      if (!validExecutable) throw new Error(`cloudflared 二进制下载不完整或与当前系统不兼容，请重试：${executable}`)
-      if (!isWin) await fsp.chmod(executable, 0o755).catch(() => {})
+      await fsp.chmod(executable, 0o755).catch(() => {})
       const localUrl = `http://${this.state.settings.ip}:${this.state.settings.port}`
       const args = ['tunnel', '--url', localUrl, '--protocol', 'http2']
       const spawnOptions = {
@@ -699,7 +475,7 @@ class QuickBridge {
       }
       const spawnWindowsFallback = () => {
         const comspec = process.env.ComSpec || process.env.COMSPEC || 'cmd.exe'
-        const script = path.join(path.dirname(executable), 'start-tunnel.cmd')
+        const script = path.join(this.dataDir, 'start-tunnel.cmd')
         const quote = value => `"${String(value).replace(/"/g, '""')}"`
         fs.writeFileSync(script, `@echo off\r\n${quote(executable)} tunnel --url ${quote(localUrl)} --protocol http2\r\n`, { encoding: 'ascii', mode: 0o600 })
         return this.spawnImpl(comspec, ['/d', '/c', 'call', script], spawnOptions)
@@ -955,6 +731,8 @@ class QuickBridge {
       target = path.join(dir, `${base}${n ? ` (${n})` : ''}${ext}`)
       try { await fsp.access(target) } catch { break }
     }
+    // base 已过 safeName、ext 不含路径分隔符，此处显式断言落盘目标一定在 uploadsDir 内
+    if (!inside(dir, target)) return json(res, 400, { error: '文件名无效' })
     let size = 0
     const limit = async function* (stream) {
       for await (const chunk of stream) {

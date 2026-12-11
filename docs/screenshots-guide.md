@@ -96,7 +96,7 @@
 ### 📸 截图 07：临时公网穿透 · 打破局域网边界
 - **文件命名**：`07-cloudflare-tunnel.png`
 - **主标题**：**临时公网穿透 · 无公网 IP 也能异地大文件互传**
-- **副标题**：内置 Cloudflare Quick Tunnel 穿透通道，一键生成临时安全链接
+- **副标题**：接入 Cloudflare Quick Tunnel 穿透通道，一键生成临时安全链接
 - **取景画面**：
   - 插件设置面板中，「公网临时分享 (Cloudflare Tunnel)」状态为开启。
   - 显示分配的临时安全公网域名（如 `https://*.trycloudflare.com`）。

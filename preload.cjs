@@ -81,6 +81,21 @@ window.quickBridge = {
   openUrl: value => utoolsApi?.shellOpenExternal ? utoolsApi.shellOpenExternal(value) : window.open(value, '_blank'),
   startTunnel: () => drop.startTunnel(),
   stopTunnel: () => drop.stopTunnel(),
+  // 由用户通过系统文件对话框自行选择已安装的 cloudflared 可执行文件；
+  // 插件本身绝不下载外部二进制。
+  pickTunnelBinary: () => {
+    if (typeof utoolsApi?.showOpenDialog !== 'function') return drop.snapshot()
+    const isWin = process.platform === 'win32'
+    const picked = utoolsApi.showOpenDialog({
+      title: '选择 cloudflared 可执行文件',
+      filters: isWin
+        ? [{ name: 'cloudflared 程序', extensions: ['exe'] }]
+        : [{ name: '可执行文件', extensions: ['*'] }],
+    })
+    if (Array.isArray(picked) && picked[0]) return drop.updateSettings({ tunnelBinary: picked[0] })
+    return drop.snapshot()
+  },
+  clearTunnelBinary: () => drop.updateSettings({ tunnelBinary: null }),
 }
 
 if (drop.state.settings.autoStart) drop.start().catch(error => { window.quickBridge.startError = error.message })

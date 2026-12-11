@@ -55,6 +55,8 @@ const mockApi = {
   copy: async val => (navigator.clipboard?.writeText ? navigator.clipboard.writeText(val) : null),
   startTunnel: async () => {},
   stopTunnel: async () => {},
+  pickTunnelBinary: async () => ({}),
+  clearTunnelBinary: async () => ({}),
 }
 
 const api = window.quickBridge || mockApi
@@ -177,7 +179,6 @@ function App() {
 
   const isTunnelActive = !!(data?.tunnel?.running && data?.tunnel?.url)
   const isTunnelStarting = !!data?.tunnel?.starting
-  const showProgress = isTunnelStarting && typeof data?.tunnel?.progress === 'number' && data.tunnel.progress > 0 && data.tunnel.progress < 100
 
   const filteredShares = data?.shares?.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase()) || (item.preview || '').toLowerCase().includes(searchQuery.toLowerCase())) || []
 
@@ -322,7 +323,7 @@ function App() {
                 >
                   <Globe2 size={13} />
                   {isTunnelStarting
-                    ? (showProgress ? `下载组件 ${data.tunnel.progress}%` : '连接中…')
+                    ? '连接中…'
                     : data?.tunnel?.running ? '关闭公网' : '开启公网'}
                 </button>
               </div>
@@ -364,15 +365,6 @@ function App() {
                 </button>
               </div>
             </div>
-
-            {showProgress && (
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#ececf0]">
-                <div
-                  className="h-full rounded-full bg-[#2f81f7] transition-all duration-300 ease-out"
-                  style={{ width: `${data.tunnel.progress}%` }}
-                />
-              </div>
-            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#8a8b90]">
               {isTunnelActive ? (
@@ -597,6 +589,50 @@ function App() {
                       onClick={saveConfig}
                     >
                       <span>保存网络设置</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {/* Public tunnel (user-provided cloudflared binary) */}
+              <section className="border-t border-[#e4e5e9] pt-5">
+                <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-[#1b1c1e]">
+                  <Globe2 size={13} className="text-[#2f81f7]" />
+                  <span>公网隧道（cloudflared）</span>
+                </div>
+
+                <div className="space-y-3">
+                  <p className="text-[11px] leading-relaxed text-[#8a8b90]">
+                    用于异地临时分享。本插件不会自动下载任何外部程序，请先从 Cloudflare 官方下载 cloudflared 并解压，再在此选择该可执行文件。macOS 首次运行需在系统设置中允许其打开。
+                  </p>
+
+                  <div
+                    className="truncate rounded-lg border border-[#e4e5e9] bg-[#f9fafb] px-3 py-2 font-mono text-[11px] text-[#8a8b90]"
+                    title={data?.settings?.tunnelBinary || ''}
+                  >
+                    {data?.settings?.tunnelBinary || '未配置（开启公网隧道前需先选择 cloudflared 程序）'}
+                  </div>
+
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      className="btn btn-ghost h-8 text-xs"
+                      onClick={() => action(() => api.openUrl('https://github.com/cloudflare/cloudflared/releases'))}
+                    >
+                      下载 cloudflared
+                    </button>
+                    {data?.settings?.tunnelBinary && (
+                      <button
+                        className="btn btn-ghost h-8 text-xs hover:text-[#dc2626]"
+                        onClick={() => action(() => api.clearTunnelBinary(), '已清除已选程序')}
+                      >
+                        清除
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-secondary h-8 text-xs"
+                      onClick={() => action(() => api.pickTunnelBinary(), '已关联 cloudflared 程序')}
+                    >
+                      选择程序
                     </button>
                   </div>
                 </div>

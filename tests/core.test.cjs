@@ -5,19 +5,23 @@ const os = require('node:os')
 const path = require('node:path')
 const { QuickBridge } = require('../server/core.cjs')
 
-function fakeWindowsExecutable() {
-  const buffer = Buffer.alloc(1024)
-  buffer.write('MZ', 0, 'ascii')
-  buffer.writeUInt32LE(128, 0x3c)
-  buffer.write('PE\0\0', 128, 'ascii')
-  buffer.writeUInt16LE(process.arch === 'ia32' ? 0x14c : process.arch === 'arm64' ? 0xaa64 : 0x8664, 132)
-  buffer.writeUInt16LE(1, 134)
-  buffer.writeUInt16LE(process.arch === 'ia32' ? 0xe0 : 0xf0, 148)
-  buffer.writeUInt16LE(process.arch === 'ia32' ? 0x10b : 0x20b, 152)
-  const section = 152 + (process.arch === 'ia32' ? 0xe0 : 0xf0)
-  buffer.writeUInt32LE(512, section + 16)
-  buffer.writeUInt32LE(512, section + 20)
-  return buffer
+// 测试只需一个“由用户自行选择并放置好”的可执行文件占位，
+// 插件不再下载或校验二进制内容，任何普通文件都可以。
+async function writeFakeBinary(root, name = 'cloudflared') {
+  const executable = path.join(root, name)
+  await fs.writeFile(executable, 'fake-cloudflared-binary')
+  return executable
+}
+
+function fakeChild(urlLine) {
+  const { EventEmitter } = require('node:events')
+  const child = new EventEmitter()
+  child.killed = false
+  child.stdout = new EventEmitter()
+  child.stderr = new EventEmitter()
+  child.kill = () => { child.killed = true; child.emit('exit', 0, 'SIGINT') }
+  queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stdout.emit('data', `${urlLine}\n`), 5) })
+  return child
 }
 
 async function withDrop(fn) {
@@ -139,20 +143,12 @@ test('file download works publicly and token is not exposed to visitors', async 
   assert.equal(list.shares[0].downloadToken, undefined)
 }))
 
-test('public tunnel starts without any password setup', async () => {
+test('public tunnel starts with a user-provided cloudflared binary', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-tunnel-nopw-'))
-  const fakeCloudflared = { install: async target => { await fs.writeFile(target, fakeWindowsExecutable()) } }
-  const { EventEmitter } = require('node:events')
-  const spawnImpl = () => {
-    const child = new EventEmitter()
-    child.killed = false
-    child.stdout = new EventEmitter()
-    child.stderr = new EventEmitter()
-    child.kill = () => { child.killed = true; child.emit('exit', 0, 'SIGINT') }
-    queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stdout.emit('data', 'https://nopw.trycloudflare.com\n'), 5) })
-    return child
-  }
-  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
+  const executable = await writeFakeBinary(root)
+  const spawnImpl = () => fakeChild('https://nopw.trycloudflare.com')
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), spawnImpl })
+  await drop.updateSettings({ tunnelBinary: executable })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
   assert.equal(snapshot.tunnel.url, 'https://nopw.trycloudflare.com')
@@ -160,45 +156,38 @@ test('public tunnel starts without any password setup', async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
-test('public tunnel replaces a truncated Windows executable cache', async () => {
-  if (process.platform !== 'win32') return
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-corrupt-bin-'))
-  const executable = path.join(root, 'data', 'bin', 'cloudflared.exe')
-  await fs.mkdir(path.dirname(executable), { recursive: true })
-  await fs.writeFile(executable, fakeWindowsExecutable().subarray(0, 700))
-  let installs = 0
-  const fakeCloudflared = {
-    install: async target => { installs++; await fs.writeFile(target, fakeWindowsExecutable()) },
-  }
-  const { EventEmitter } = require('node:events')
-  const spawnImpl = () => {
-    const child = new EventEmitter()
-    child.killed = false
-    child.stdout = new EventEmitter()
-    child.stderr = new EventEmitter()
-    child.kill = () => { child.killed = true; child.emit('exit', 0, 'SIGINT') }
-    queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stdout.emit('data', 'https://repaired.trycloudflare.com\n'), 5) })
-    return child
-  }
-  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47890 })
+test('startTunnel rejects before a cloudflared binary is configured', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-tunnel-unset-'))
+  const spawnImpl = () => { throw new Error('spawn 不应被调用') }
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), spawnImpl })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
-  const snapshot = await drop.startTunnel()
-  assert.equal(installs, 1)
-  assert.equal(snapshot.tunnel.url, 'https://repaired.trycloudflare.com')
+  await assert.rejects(() => drop.startTunnel(), /未配置 cloudflared 可执行文件/)
+  assert.match(drop.tunnelError, /未配置 cloudflared 可执行文件/)
+  assert.equal(drop.tunnel, null)
+  await drop.stop()
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+test('startTunnel rejects when the configured binary no longer exists', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-tunnel-missing-'))
+  const executable = await writeFakeBinary(root)
+  const spawnImpl = () => { throw new Error('spawn 不应被调用') }
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), spawnImpl })
+  await drop.updateSettings({ tunnelBinary: executable })
+  await fs.unlink(executable)
+  drop.server = { closeAllConnections() {}, close(callback) { callback() } }
+  await assert.rejects(() => drop.startTunnel(), /找不到 cloudflared 可执行文件/)
+  assert.equal(drop.tunnel, null)
   await drop.stop()
   await fs.rm(root, { recursive: true, force: true })
 })
 
 test('public tunnel reports spawn errors instead of UNKNOWN', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-spawn-'))
-  const fakeCloudflared = {
-    install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) },
-  }
+  const executable = await writeFakeBinary(root)
   const drop = new QuickBridge({
     dataDir: path.join(root, 'data'),
     siteDir: path.resolve(__dirname, '../dist'),
-    cloudflaredModule: fakeCloudflared,
     spawnImpl: () => {
       const { EventEmitter } = require('node:events')
       const child = new EventEmitter()
@@ -210,7 +199,7 @@ test('public tunnel reports spawn errors instead of UNKNOWN', async () => {
       return child
     },
   })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47891 })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 47891, tunnelBinary: executable })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   await assert.rejects(() => drop.startTunnel(), /cloudflared 启动失败：EACCES/)
   assert.match(drop.tunnelError, /EACCES/)
@@ -221,13 +210,13 @@ test('public tunnel reports spawn errors instead of UNKNOWN', async () => {
 test('public tunnel retries Windows spawn UNKNOWN with shell fallback', async () => {
   if (process.platform !== 'win32') return
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-spawn-fallback-'))
-  const fakeCloudflared = { install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) } }
+  const executable = await writeFakeBinary(root, 'cloudflared.exe')
   let calls = 0
   let fallbackArgs
   const { EventEmitter } = require('node:events')
-  const spawnImpl = (executable, args, options) => {
+  const spawnImpl = (target, args, options) => {
     calls++
-    if (calls === 2) fallbackArgs = { executable, args, options }
+    if (calls === 2) fallbackArgs = { executable: target, args, options }
     const child = new EventEmitter()
     child.killed = false
     child.stdout = new EventEmitter()
@@ -237,15 +226,17 @@ test('public tunnel retries Windows spawn UNKNOWN with shell fallback', async ()
     else queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stderr.emit('data', 'https://fallback.trycloudflare.com\n'), 5) })
     return child
   }
-  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47892 })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), spawnImpl })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 47892, tunnelBinary: executable })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
   assert.equal(calls, 2)
   assert.equal(snapshot.tunnel.url, 'https://fallback.trycloudflare.com')
   if (fallbackArgs) {
     assert.equal(fallbackArgs.args[2], 'call')
-    assert.match(await fs.readFile(fallbackArgs.args[3], 'ascii'), /cloudflared\.exe.*tunnel --url/)
+    // 回退脚本写在插件数据目录而非用户程序所在目录，避免对 Program Files 等目录写文件
+    assert.equal(path.dirname(fallbackArgs.args[3]), path.join(root, 'data'))
+    assert.match(await fs.readFile(fallbackArgs.args[3], 'ascii'), /tunnel --url/)
   }
   await drop.stop()
   await fs.rm(root, { recursive: true, force: true })
@@ -254,10 +245,10 @@ test('public tunnel retries Windows spawn UNKNOWN with shell fallback', async ()
 test('public tunnel handles synchronous Windows spawn UNKNOWN', async () => {
   if (process.platform !== 'win32') return
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-spawn-sync-'))
-  const fakeCloudflared = { install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) } }
+  const executable = await writeFakeBinary(root, 'cloudflared.exe')
   let calls = 0
   const { EventEmitter } = require('node:events')
-  const spawnImpl = (executable, args) => {
+  const spawnImpl = (target) => {
     calls++
     if (calls === 1) throw Object.assign(new Error('sync unknown'), { code: 'UNKNOWN' })
     const child = new EventEmitter()
@@ -268,8 +259,8 @@ test('public tunnel handles synchronous Windows spawn UNKNOWN', async () => {
     queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stderr.emit('data', 'https://sync-fallback.trycloudflare.com\n'), 5) })
     return child
   }
-  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47893 })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), spawnImpl })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 47893, tunnelBinary: executable })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
   assert.equal(calls, 2)
@@ -359,17 +350,17 @@ test('text shares expose a collapsed, capped preview; file shares do not', async
 
 test('snapshot returns tunnel statusText and progress fields correctly', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-tunnel-fields-'))
-  const fakeCloudflared = { install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) } }
-  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
   const initial = await drop.snapshot()
   assert.equal(initial.tunnel.statusText, null)
   assert.equal(initial.tunnel.progress, 0)
+  assert.equal(initial.settings.tunnelBinary, null)
   drop.tunnelStarting = true
-  drop.tunnelStatusText = '正在下载公网组件 (45%)…'
-  drop.tunnelProgress = 45
+  drop.tunnelStatusText = '正在启动公网隧道…'
+  drop.tunnelProgress = 100
   const inProgress = await drop.snapshot()
-  assert.equal(inProgress.tunnel.statusText, '正在下载公网组件 (45%)…')
-  assert.equal(inProgress.tunnel.progress, 45)
+  assert.equal(inProgress.tunnel.statusText, '正在启动公网隧道…')
+  assert.equal(inProgress.tunnel.progress, 100)
   await drop.stopTunnel()
   const stopped = await drop.snapshot()
   assert.equal(stopped.tunnel.statusText, null)
