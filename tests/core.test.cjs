@@ -61,6 +61,69 @@ test('upload saves into data uploads when enabled', async () => withDrop(async (
   assert.equal(await downloaded.text(), 'uploaded')
 }))
 
+test('remove deletes uploaded file on disk but leaves user-shared files untouched', async () => withDrop(async (drop, root, base) => {
+  const upload = await fetch(`${base}/api/uploads?name=drop-me.txt`, { method: 'POST', body: 'bye' })
+  assert.equal(upload.status, 201)
+  const uploaded = await upload.json()
+  assert.equal(uploaded.fromUpload, true)
+  const external = (await drop.addPaths([path.join(root, 'source', 'hello.txt')]))[0]
+  assert.equal(external.fromUpload, false)
+
+  await drop.remove(uploaded.id)
+  await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'drop-me.txt')))
+  assert.equal(drop.state.shares.find(x => x.id === uploaded.id), undefined)
+  // 用户自选的分享源文件不被动
+  assert.equal((await fs.readFile(path.join(root, 'source', 'hello.txt'), 'utf8')), 'hello localdrop')
+  assert.equal(drop.state.shares.find(x => x.id === external.id).type, 'file')
+}))
+
+test('remove on an already-missing upload resolves without throwing', async () => withDrop(async (drop, root, base) => {
+  const upload = await fetch(`${base}/api/uploads?name=vanish.txt`, { method: 'POST', body: 'x' })
+  const uploaded = await upload.json()
+  await fs.unlink(path.join(root, 'data', 'uploads', 'vanish.txt'))
+  await drop.remove(uploaded.id)
+  assert.equal(drop.state.shares.length, 0)
+}))
+
+test('clear deletes every inbox file but keeps user-shared source files', async () => withDrop(async (drop, root, base) => {
+  await fetch(`${base}/api/uploads?name=a.txt`, { method: 'POST', body: 'a' })
+  await fetch(`${base}/api/uploads?name=b.txt`, { method: 'POST', body: 'b' })
+  await drop.addPaths([path.join(root, 'source', 'hello.txt')])
+  await drop.clear()
+  await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'a.txt')))
+  await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'b.txt')))
+  assert.equal((await fs.readFile(path.join(root, 'source', 'hello.txt'), 'utf8')), 'hello localdrop')
+  assert.equal(drop.state.shares.length, 0)
+}))
+
+test('listUploads and deleteUpload manage the inbox', async () => withDrop(async (drop, root, base) => {
+  const snapshot = await drop.snapshot()
+  assert.equal(snapshot.uploadsDir, path.join(root, 'data', 'uploads'))
+
+  await fetch(`${base}/api/uploads?name=one.txt`, { method: 'POST', body: 'one' })
+  await new Promise(r => setTimeout(r, 20))
+  await fetch(`${base}/api/uploads?name=two.txt`, { method: 'POST', body: 'two-two' })
+
+  let inbox = await drop.listUploads()
+  assert.equal(inbox.files.length, 2)
+  assert.equal(inbox.dir, path.join(root, 'data', 'uploads'))
+  // 最新修改的排在前面
+  assert.equal(inbox.files[0].name, 'two.txt')
+  assert.equal(inbox.files[0].size, 7)
+  assert.ok(inbox.files[0].modifiedAt)
+
+  const shareCount = drop.state.shares.length
+  await drop.deleteUpload('one.txt')
+  await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'one.txt')))
+  await fs.access(path.join(root, 'data', 'uploads', 'two.txt'))
+  // 删文件同时移除其公开分享条目
+  assert.equal(drop.state.shares.length, shareCount - 1)
+
+  inbox = await drop.listUploads()
+  assert.equal(inbox.files.length, 1)
+  assert.equal(inbox.files[0].name, 'two.txt')
+}))
+
 test('file download works publicly and token is not exposed to visitors', async () => withDrop(async (drop, root, base) => {
   const item = (await drop.addPaths([path.join(root, 'source', 'hello.txt')]))[0]
   const token = drop.state.shares.find(share => share.id === item.id).downloadToken

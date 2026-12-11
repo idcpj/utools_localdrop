@@ -9,6 +9,7 @@ import {
   File,
   FileText,
   Folder,
+  FolderOpen,
   Globe2,
   HardDrive,
   Pause,
@@ -31,6 +32,7 @@ const mockApi = {
       { name: 'Ethernet', address: '10.0.0.12' },
     ],
     url: 'http://192.168.1.108:53317',
+    uploadsDir: 'C:\\Users\\demo\\AppData\\Roaming\\uTools\\LocalDrop\\localdrop\\uploads',
     shares: [
       { id: '1', name: 'Design_System_Spec.pdf', type: 'file', size: 14200000, createdAt: Date.now() - 3600000, status: 'active' },
       { id: '2', name: 'UI_Icons_Export', type: 'directory', size: 48600000, createdAt: Date.now() - 10800000, status: 'active' },
@@ -47,6 +49,9 @@ const mockApi = {
   addPaths: async () => {},
   remove: () => {},
   clear: () => {},
+  listUploads: async () => ({ dir: 'C:\\Users\\demo\\AppData\\Roaming\\uTools\\LocalDrop\\localdrop\\uploads', files: [] }),
+  deleteUpload: async () => {},
+  openUploadsDir: () => {},
   copy: async val => (navigator.clipboard?.writeText ? navigator.clipboard.writeText(val) : null),
   startTunnel: async () => {},
   stopTunnel: async () => {},
@@ -68,6 +73,7 @@ function App() {
   const [config, setConfig] = useState(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [inbox, setInbox] = useState(null)
 
   async function refresh() {
     setData(await api.snapshot())
@@ -106,6 +112,12 @@ function App() {
   useEffect(() => {
     if (data && !config) setConfig({ ip: data.settings.ip, port: data.settings.port })
   }, [data])
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    setInbox(null)
+    api.listUploads().then(setInbox).catch(() => setInbox({ dir: data?.uploadsDir || '', files: [] }))
+  }, [settingsOpen])
 
   // ESC to close modals
   useEffect(() => {
@@ -155,6 +167,11 @@ function App() {
       : `${shareBaseUrl}/?share=${encodeURIComponent(item.id)}`
 
   const saveConfig = () => action(() => api.updateSettings({ ip: config.ip, port: Number(config.port) }), '网络设置已保存')
+
+  const removeUploadFile = async name => {
+    await action(() => api.deleteUpload(name), '已删除文件')
+    try { setInbox(await api.listUploads()) } catch {}
+  }
   const toggleTunnel = () =>
     action(() => (data?.tunnel?.running ? api.stopTunnel() : api.startTunnel()), data?.tunnel?.running ? '公网隧道已关闭' : '公网隧道已开启')
 
@@ -433,6 +450,9 @@ function App() {
                         <span className="truncate text-xs font-semibold text-[#1b1c1e]" title={item.name}>
                           {item.name}
                         </span>
+                        {item.fromUpload && (
+                          <span className="badge-info-soft py-0.5 text-[10px]">访客上传</span>
+                        )}
                         {item.status !== 'active' && (
                           <span className="badge-red-soft py-0.5 text-[10px]">源文件缺失</span>
                         )}
@@ -600,7 +620,7 @@ function App() {
                   <label className="flex items-center justify-between gap-3 rounded-lg border border-[#e4e5e9] bg-[#f9fafb] p-3.5">
                     <span>
                       <span className="block text-xs font-semibold text-[#1b1c1e]">允许访客上传文件</span>
-                      <span className="mt-0.5 block text-[11px] text-[#8a8b90]">上传文件保存在本地 uploads 目录</span>
+                      <span className="mt-0.5 block text-[11px] text-[#8a8b90]">在下方「收到的文件」中查看与清理</span>
                     </span>
                     <input
                       type="checkbox"
@@ -609,6 +629,59 @@ function App() {
                       onChange={e => action(() => api.updateSettings({ allowUpload: e.target.checked }))}
                     />
                   </label>
+                </div>
+              </section>
+
+              {/* Uploads inbox */}
+              <section className="border-t border-[#e4e5e9] pt-5">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#1b1c1e]">
+                    <FolderOpen size={13} className="text-[#8a8b90]" />
+                    <span>收到的文件</span>
+                  </div>
+                  <button
+                    className="btn btn-ghost h-7 px-2.5 py-1.5 text-xs"
+                    onClick={() => action(() => api.openUploadsDir())}
+                    title="在资源管理器中定位接收目录"
+                  >
+                    <FolderOpen size={13} />
+                    <span>打开接收目录</span>
+                  </button>
+                </div>
+
+                <div
+                  className="truncate rounded-lg border border-[#e4e5e9] bg-[#f9fafb] px-3 py-2 font-mono text-[11px] text-[#8a8b90]"
+                  title={data.uploadsDir}
+                >
+                  {data.uploadsDir}
+                </div>
+
+                <div className="mt-2 divide-y divide-[#e4e5e9] overflow-hidden rounded-lg border border-[#e4e5e9]">
+                  {inbox === null ? (
+                    <div className="px-3 py-4 text-center text-[11px] text-[#8a8b90]">加载中…</div>
+                  ) : inbox.files.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-[11px] text-[#8a8b90]">还没有收到文件</div>
+                  ) : (
+                    inbox.files.map(file => (
+                      <div key={file.name} className="flex items-center gap-2 px-3 py-2">
+                        <File size={13} className="flex-shrink-0 text-[#8a8b90]" />
+                        <span className="min-w-0 flex-1 truncate text-xs text-[#1b1c1e]" title={file.name}>
+                          {file.name}
+                        </span>
+                        <span className="text-[11px] text-[#8a8b90]">{formatSize(file.size)}</span>
+                        <span className="hidden text-[11px] text-[#b0b1b6] sm:inline">
+                          {new Date(file.modifiedAt).toLocaleDateString('zh-CN')}
+                        </span>
+                        <button
+                          title="删除文件（同时移除其公开分享）"
+                          className="btn btn-danger-ghost h-6 px-1.5 py-1 text-[10px]"
+                          onClick={() => removeUploadFile(file.name)}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    ))
+                  )}
                 </div>
               </section>
             </div>

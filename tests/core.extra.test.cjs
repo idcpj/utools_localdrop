@@ -112,3 +112,18 @@ test('upload rejects names containing path separators', async () => withDrop(asy
   await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'a', 'b.txt')))
   await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'b.txt')))
 }))
+
+test('deleteUpload rejects path traversal and leaves state.json intact', async () => withDrop(async (drop, root, base) => {
+  const upload = await fetch(`${base}/api/uploads?name=safe.txt`, { method: 'POST', body: 'safe' })
+  assert.equal(upload.status, 201)
+  for (const bad of ['../state.json', '..\\state.json', '.', '..', '']) {
+    await assert.rejects(() => drop.deleteUpload(bad), `deleteUpload(${JSON.stringify(bad)}) should reject`)
+  }
+  // state.json 没有被删或损坏
+  const state = JSON.parse(await fs.readFile(path.join(root, 'data', 'state.json'), 'utf8'))
+  assert.ok(Array.isArray(state.shares))
+  // 收件箱里的正常文件依然存在
+  await fs.access(path.join(root, 'data', 'uploads', 'safe.txt'))
+  // 删除一个不存在的文件报 404 而不是崩掉
+  await assert.rejects(() => drop.deleteUpload('nope.txt'), /404|文件不存在/)
+}))

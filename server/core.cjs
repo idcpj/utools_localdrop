@@ -26,7 +26,7 @@ function safeName(value) {
 }
 
 function publicShare(item) {
-  return { id: item.id, type: item.type, name: item.name, size: item.size || 0, createdAt: item.createdAt, status: item.status || 'active' }
+  return { id: item.id, type: item.type, name: item.name, size: item.size || 0, createdAt: item.createdAt, status: item.status || 'active', fromUpload: !!item.fromUpload }
 }
 
 function json(res, code, value) {
@@ -456,6 +456,7 @@ class LocalDrop {
     this.cloudflaredModule = cloudflaredModule
     fs.mkdirSync(dataDir, { recursive: true })
     this.file = path.join(dataDir, 'state.json')
+    this.uploadsDir = path.join(dataDir, 'uploads')
     let saved = {}
     try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
     saved.settings = saved.settings || {}
@@ -491,7 +492,7 @@ class LocalDrop {
       return publicShare({ ...item, status, size })
     }))
     const settings = this.state.settings
-    return { settings: { ...settings }, shares, running: !!this.server, addresses: addresses(), url: this.server ? `http://${settings.ip}:${settings.port}` : null, tunnel: { running: !!this.tunnel, starting: this.tunnelStarting, url: this.tunnelUrl, error: this.tunnelError, statusText: this.tunnelStatusText, progress: this.tunnelProgress } }
+    return { settings: { ...settings }, shares, running: !!this.server, addresses: addresses(), url: this.server ? `http://${settings.ip}:${settings.port}` : null, uploadsDir: this.uploadsDir, tunnel: { running: !!this.tunnel, starting: this.tunnelStarting, url: this.tunnelUrl, error: this.tunnelError, statusText: this.tunnelStatusText, progress: this.tunnelProgress } }
   }
 
   async createText(name, text) {
@@ -517,8 +518,68 @@ class LocalDrop {
     return added
   }
 
-  remove(id) { this.state.shares = this.state.shares.filter(x => x.id !== id); this.persist() }
-  clear() { this.state.shares = []; this.persist() }
+  // 只有收件箱（访客上传）的文件可以被删除分享时顺带从磁盘清理；
+  // 用户自选的分享源可能在任意路径，绝不能动磁盘。
+  async remove(id) {
+    const item = this.state.shares.find(x => x.id === id)
+    if (item && item.type === 'file' && item.sourcePath && inside(this.uploadsDir, path.resolve(item.sourcePath))) {
+      await fsp.unlink(item.sourcePath).catch(() => {})
+    }
+    this.state.shares = this.state.shares.filter(x => x.id !== id)
+    this.persist()
+  }
+
+  async clear() {
+    for (const item of this.state.shares) {
+      if (item.type === 'file' && item.sourcePath && inside(this.uploadsDir, path.resolve(item.sourcePath))) {
+        await fsp.unlink(item.sourcePath).catch(() => {})
+      }
+    }
+    this.state.shares = []
+    this.persist()
+  }
+
+  async listUploads() {
+    let entries = []
+    try { entries = await fsp.readdir(this.uploadsDir, { withFileTypes: true }) } catch { return { dir: this.uploadsDir, files: [] } }
+    const files = []
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      const resolved = await fsp.realpath(path.join(this.uploadsDir, entry.name)).catch(() => null)
+      if (!resolved || !inside(this.uploadsDir, resolved)) continue // 防符号链接逃逸
+      const stat = await fsp.stat(resolved).catch(() => null)
+      if (!stat || !stat.isFile()) continue
+      files.push({ name: entry.name, size: stat.size, modifiedAt: stat.mtime.toISOString() })
+    }
+    files.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : a.modifiedAt > b.modifiedAt ? -1 : 0))
+    return { dir: this.uploadsDir, files: files.slice(0, 500) }
+  }
+
+  async deleteUpload(raw) {
+    raw = String(raw || '')
+    if (!raw || Buffer.byteLength(raw) > 512 || raw === '.' || raw === '..' || raw.includes('/') || raw.includes('\\')) {
+      throw Object.assign(new Error('文件名无效'), { code: 400 })
+    }
+    if (!inside(this.uploadsDir, path.resolve(path.join(this.uploadsDir, raw)))) {
+      throw Object.assign(new Error('文件名无效'), { code: 400 })
+    }
+    const resolved = await fsp.realpath(path.join(this.uploadsDir, raw)).catch(() => null)
+    if (!resolved || !inside(this.uploadsDir, resolved)) throw Object.assign(new Error('文件不存在'), { code: 404 })
+    const stat = await fsp.stat(resolved).catch(() => null)
+    if (!stat || !stat.isFile()) throw Object.assign(new Error('文件不是普通文件'), { code: 400 })
+    // 先匹配指向该文件的公开分享条目（必须在 unlink 之前，否则 realpath 已失效）
+    // 删文件 = 删分享，双向一致
+    const removeIds = new Set()
+    for (const share of this.state.shares) {
+      if (share.type !== 'file' || !share.sourcePath) continue
+      const shareResolved = await fsp.realpath(share.sourcePath).catch(() => null)
+      if (shareResolved === resolved) removeIds.add(share.id)
+    }
+    await fsp.unlink(resolved)
+    this.state.shares = this.state.shares.filter(x => !removeIds.has(x.id))
+    this.persist()
+    return { ok: true }
+  }
 
   async updateSettings(patch) {
     const old = { ...this.state.settings }
@@ -875,7 +936,7 @@ class LocalDrop {
     if (!this.state.settings.allowUpload) return json(res, 403, { error: '上传已关闭' })
     const raw = url.searchParams.get('name') || ''
     if (!raw || Buffer.byteLength(raw) > 512 || raw === '.' || raw === '..' || raw.includes('/') || raw.includes('\\')) return json(res, 400, { error: '文件名无效' })
-    const dir = path.join(this.dataDir, 'uploads')
+    const dir = this.uploadsDir
     await fsp.mkdir(dir, { recursive: true })
     const ext = path.extname(raw)
     const base = safeName(path.basename(raw, ext))
@@ -902,6 +963,7 @@ class LocalDrop {
       sourcePath: target,
       size,
       createdAt: new Date().toISOString(),
+      fromUpload: true,
     }
     this.state.shares.unshift(item)
     this.persist()

@@ -1,5 +1,6 @@
 const path = require('node:path')
 const os = require('node:os')
+const fs = require('node:fs')
 const { LocalDrop } = require('./server/core.cjs')
 
 const utoolsApi = window.utools
@@ -64,8 +65,15 @@ window.localdrop = {
   stop: () => drop.stop(),
   updateSettings: patch => drop.updateSettings(patch),
   addPaths: paths => drop.addPaths(paths),
-  remove: id => { drop.remove(id); return drop.snapshot() },
-  clear: () => { drop.clear(); return drop.snapshot() },
+  remove: async id => { await drop.remove(id); return drop.snapshot() },
+  clear: async () => { await drop.clear(); return drop.snapshot() },
+  listUploads: () => drop.listUploads(),
+  deleteUpload: name => drop.deleteUpload(name),
+  openUploadsDir: () => {
+    fs.mkdirSync(drop.uploadsDir, { recursive: true })
+    if (utoolsApi?.shellShowItemInFolder) utoolsApi.shellShowItemInFolder(drop.uploadsDir)
+    else if (utoolsApi?.shellOpenExternal) utoolsApi.shellOpenExternal(`file:///${drop.uploadsDir.replace(/\\/g, '/')}`)
+  },
   pending: () => pending,
   consumePending: () => { pending = null; notify() },
   onPending: callback => { listeners.add(callback); return () => listeners.delete(callback) },
