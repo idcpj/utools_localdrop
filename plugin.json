@@ -1,6 +1,6 @@
 {
-  "name": "localdrop",
-  "pluginName": "局域网文件分享",
+  "name": "quickBridge",
+  "pluginName": "文件驿站",
   "description": "极速、优雅、安全的局域网与公网多端文件及文本分享工具",
   "author": "idcpj",
   "homepage": "https://www.github.com/idcpj",
@@ -9,7 +9,7 @@
   "logo": "logo.png",
   "preload": "plugin.js",
   "features": [
-    { "code": "localdrop", "explain": "局域网分享", "cmds": ["局域网分享", "localdrop"] },
+    { "code": "quickBridge", "explain": "文件驿站", "cmds": ["文件驿站", "quickBridge"] },
     { "code": "share-files", "explain": "分享文件或文件夹", "cmds": [{ "type": "files", "label": "分享文件或文件夹" }] },
     { "code": "share-images", "explain": "分享图片", "cmds": [{ "type": "files", "match": ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.bmp", "*.svg", "*.avif"], "label": "分享图片" }] },
     { "code": "share-text", "explain": "分享选中文本", "cmds": [{ "type": "over", "label": "分享选中文本" }] }

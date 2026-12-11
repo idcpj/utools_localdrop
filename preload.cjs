@@ -1,11 +1,11 @@
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
-const { LocalDrop } = require('./server/core.cjs')
+const { QuickBridge } = require('./server/core.cjs')
 
 const utoolsApi = window.utools
-const dataRoot = utoolsApi?.getPath?.('userData') || path.join(os.homedir(), '.localdrop')
-const drop = new LocalDrop({ dataDir: path.join(dataRoot, 'localdrop'), siteDir: path.join(__dirname, 'dist') })
+const dataRoot = utoolsApi?.getPath?.('userData') || path.join(os.homedir(), '.quickbridge')
+const drop = new QuickBridge({ dataDir: path.join(dataRoot, 'quickbridge'), siteDir: path.join(__dirname, 'dist') })
 let pending = null
 const listeners = new Set()
 let fileShareQueue = Promise.resolve()
@@ -59,7 +59,7 @@ utoolsApi?.onPluginOut?.(() => {
   drop.stop().catch(() => {})
 })
 
-window.localdrop = {
+window.quickBridge = {
   snapshot: () => drop.snapshot(),
   start: () => drop.start(),
   stop: () => drop.stop(),
@@ -83,4 +83,4 @@ window.localdrop = {
   stopTunnel: () => drop.stopTunnel(),
 }
 
-if (drop.state.settings.autoStart) drop.start().catch(error => { window.localdrop.startError = error.message })
+if (drop.state.settings.autoStart) drop.start().catch(error => { window.quickBridge.startError = error.message })

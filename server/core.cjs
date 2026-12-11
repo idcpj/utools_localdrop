@@ -448,7 +448,7 @@ async function pipeDirectoryZip(res, root, baseDir) {
   res.end()
 }
 
-class LocalDrop {
+class QuickBridge {
   constructor({ dataDir, siteDir, spawnImpl = spawn, cloudflaredModule = null }) {
     this.dataDir = dataDir
     this.siteDir = siteDir
@@ -803,7 +803,7 @@ class LocalDrop {
   }
 
   async handle(req, res) {
-    const url = new URL(req.url, 'http://localdrop.invalid')
+    const url = new URL(req.url, 'http://quickbridge.invalid')
     const pathname = url.pathname
     if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method) && req.headers.origin) {
       let valid = false
@@ -984,4 +984,4 @@ class LocalDrop {
   }
 }
 
-module.exports = { LocalDrop, addresses, safeName, decodeSegments, inside }
+module.exports = { QuickBridge, addresses, safeName, decodeSegments, inside }

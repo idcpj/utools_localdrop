@@ -14,7 +14,7 @@
 - [x] **logo.png 图标**：根目录与 `dist/` 下存在规范的 `logo.png`（建议 64×64 或更高分辨率高清图标，无黑边或拉伸失真）。
 - [x] **preload 脚本指向**：`plugin.json` 中配置 `"preload": "plugin.js"`，入口配置 `"main": "index.html"`。
 - [x] **功能指令规范**：
-  - `localdrop`（局域网分享、localdrop）
+  - `quickBridge`（文件驿站、quickBridge）
   - `share-files`（文件右键关联：分享文件或文件夹）
   - `share-text`（文本划词关联：分享选中文本）
 - [x] **版本号一致性**：确认 `package.json` 中的 `version` 与发布版本保持一致（如 `1.0.0`）。

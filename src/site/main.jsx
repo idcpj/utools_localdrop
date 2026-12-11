@@ -58,7 +58,7 @@ function App() {
   const [isDragging, setIsDragging] = useState(false)
   const [viewMode, setViewMode] = useState(() => {
     try {
-      return localStorage.getItem('localdrop_site_view') || 'grid'
+      return localStorage.getItem('quickbridge_site_view') || 'grid'
     } catch {
       return 'grid'
     }
@@ -77,7 +77,7 @@ function App() {
   const changeViewMode = mode => {
     setViewMode(mode)
     try {
-      localStorage.setItem('localdrop_site_view', mode)
+      localStorage.setItem('quickbridge_site_view', mode)
     } catch {}
   }
 
@@ -246,7 +246,7 @@ function App() {
         <div className="app-icon-tile h-10 w-10 animate-pulse mb-3">
           <ArrowDownToLine size={20} />
         </div>
-        <p className="text-xs">正在连接 LocalDrop 分享站点…</p>
+        <p className="text-xs">正在连接 文件驿站 分享站点…</p>
       </div>
     )
   }
@@ -291,7 +291,7 @@ function App() {
               <ArrowDownToLine size={18} strokeWidth={2.2} />
             </div>
             <div>
-              <span className="block text-sm font-semibold tracking-tight text-[#1b1c1e]">LocalDrop</span>
+              <span className="block text-sm font-semibold tracking-tight text-[#1b1c1e]">文件驿站</span>
               <span className="block text-[11px] text-[#8a8b90] -mt-0.5">即时文件分享</span>
             </div>
           </button>
@@ -765,7 +765,7 @@ function App() {
 
       {/* Footer */}
       <footer className="border-t border-[#e4e5e9] py-6 text-center text-[11px] text-[#b0b1b6]">
-        LocalDrop
+        文件驿站
       </footer>
     </div>
   )

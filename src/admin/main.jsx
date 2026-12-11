@@ -32,7 +32,7 @@ const mockApi = {
       { name: 'Ethernet', address: '10.0.0.12' },
     ],
     url: 'http://192.168.1.108:53317',
-    uploadsDir: 'C:\\Users\\demo\\AppData\\Roaming\\uTools\\LocalDrop\\localdrop\\uploads',
+    uploadsDir: 'C:\\Users\\demo\\AppData\\Roaming\\uTools\\QuickBridge\\quickbridge\\uploads',
     shares: [
       { id: '1', name: 'Design_System_Spec.pdf', type: 'file', size: 14200000, createdAt: Date.now() - 3600000, status: 'active' },
       { id: '2', name: 'UI_Icons_Export', type: 'directory', size: 48600000, createdAt: Date.now() - 10800000, status: 'active' },
@@ -49,7 +49,7 @@ const mockApi = {
   addPaths: async () => {},
   remove: () => {},
   clear: () => {},
-  listUploads: async () => ({ dir: 'C:\\Users\\demo\\AppData\\Roaming\\uTools\\LocalDrop\\localdrop\\uploads', files: [] }),
+  listUploads: async () => ({ dir: 'C:\\Users\\demo\\AppData\\Roaming\\uTools\\QuickBridge\\quickbridge\\uploads', files: [] }),
   deleteUpload: async () => {},
   openUploadsDir: () => {},
   copy: async val => (navigator.clipboard?.writeText ? navigator.clipboard.writeText(val) : null),
@@ -57,7 +57,7 @@ const mockApi = {
   stopTunnel: async () => {},
 }
 
-const api = window.localdrop || mockApi
+const api = window.quickBridge || mockApi
 const formatSize = n => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n || 0} B`)
 const typeIcon = { text: FileText, file: File, directory: Folder }
 const typeLabel = { text: '文本', file: '文件', directory: '文件夹' }
@@ -204,7 +204,7 @@ function App() {
             <div className="app-icon-tile h-10 w-10 text-[#1b1c1e]">
               <ArrowDownToLine size={20} strokeWidth={2.2} />
             </div>
-            <h1 className="text-base font-semibold tracking-tight text-[#1b1c1e]">LocalDrop</h1>
+            <h1 className="text-base font-semibold tracking-tight text-[#1b1c1e]">文件驿站</h1>
           </div>
 
           <div className="flex items-center gap-2">

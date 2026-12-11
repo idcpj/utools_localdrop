@@ -1,6 +1,6 @@
-# LocalDrop
+# 文件驿站
 
-基于 React、Tailwind CSS 和 Node.js 的 uTools 局域网分享插件。
+基于 React、Tailwind CSS 和 Node.js 的 uTools 文件驿站插件（quickBridge）。
 
 ## 开发
 
@@ -35,7 +35,7 @@ pnpm test
 - 网页上传默认关闭，开启后保存到插件数据目录的 `uploads/`。
 - 服务仅在 uTools 运行期间提供，停止服务或退出 uTools 后局域网访问会中断。
 - 公网临时分享使用 Cloudflare Quick Tunnel，无任何访问控制，在设置中手动开启、用完即关；若同时开启了上传与公网隧道，任何拿到该临时地址的人都可以向你的设备写入文件，请自行判断风险。停止本地服务或退出 uTools 时，隧道会自动关闭。
-- 首次启动公网隧道需要联网下载平台对应的 cloudflared 二进制到插件数据目录 `localdrop/bin/`。已内置国内高速镜像源加速下载与实时进度展示；若网络受限亦支持手动离线放置。
+- 首次启动公网隧道需要联网下载平台对应的 cloudflared 二进制到插件数据目录 `quickbridge/bin/`。已内置国内高速镜像源加速下载与实时进度展示；若网络受限亦支持手动离线放置。
 
 ## 插件市场发布与管理
 

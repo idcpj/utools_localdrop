@@ -3,18 +3,18 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { LocalDrop } = require('../server/core.cjs')
+const { QuickBridge } = require('../server/core.cjs')
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04])
 
 async function withDrop(fn) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-extra-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-extra-'))
   const source = path.join(root, 'source')
   await fs.mkdir(source)
-  await fs.writeFile(path.join(source, 'hello.txt'), 'hello localdrop')
+  await fs.writeFile(path.join(source, 'hello.txt'), 'hello quickbridge')
   const siteDir = path.resolve(__dirname, '../dist')
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir })
   await drop.updateSettings({ ip: '127.0.0.1', port: 45678 + Math.floor(Math.random() * 1000), allowUpload: true })
   await drop.start()
   try { return await fn(drop, root, `http://127.0.0.1:${drop.state.settings.port}`, siteDir) }
@@ -38,7 +38,7 @@ test('path traversal on browse/download is rejected and cannot read outside file
     assert.ok([400, 403, 404].includes(response.status), `${url} -> expected 400/403/404, got ${response.status}`)
     const body = await response.text()
     assert.ok(!body.includes('s3cr3t-outside'), `${url} leaked outside-secret.txt content`)
-    assert.ok(!body.includes('utools-localdrop'), `${url} leaked package.json content`)
+    assert.ok(!body.includes('quickbridge'), `${url} leaked package.json content`)
   }
   // 正常的相对路径仍然可用
   const ok = await fetch(`${base}/api/shares/${item.id}/download?path=inside.txt`)
@@ -58,7 +58,7 @@ test('persisted state and snapshot no longer carry downloadToken', async () => w
   }
 
   await drop.stop()
-  const restarted = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
+  const restarted = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
   const snapshot = await restarted.snapshot()
   assert.ok(snapshot.shares.length >= 2)
   for (const share of snapshot.shares) {
@@ -68,11 +68,11 @@ test('persisted state and snapshot no longer carry downloadToken', async () => w
 }))
 
 test('text content endpoint returns name and text', async () => withDrop(async (drop, root, base) => {
-  const item = await drop.createText(null, 'hello localdrop text')
+  const item = await drop.createText(null, 'hello quickbridge text')
   const response = await fetch(`${base}/api/shares/${item.id}/content`)
   assert.equal(response.status, 200)
   const body = await response.json()
-  assert.equal(body.text, 'hello localdrop text')
+  assert.equal(body.text, 'hello quickbridge text')
   assert.ok(body.name, 'content response should include a name')
 }))
 

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { LocalDrop } = require('../server/core.cjs')
+const { QuickBridge } = require('../server/core.cjs')
 
 function fakeWindowsExecutable() {
   const buffer = Buffer.alloc(1024)
@@ -21,11 +21,11 @@ function fakeWindowsExecutable() {
 }
 
 async function withDrop(fn) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-'))
   const source = path.join(root, 'source')
   await fs.mkdir(source)
-  await fs.writeFile(path.join(source, 'hello.txt'), 'hello localdrop')
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
+  await fs.writeFile(path.join(source, 'hello.txt'), 'hello quickbridge')
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
   await drop.updateSettings({ ip: '127.0.0.1', port: 45678 + Math.floor(Math.random() * 1000), allowUpload: true })
   await drop.start()
   try { return await fn(drop, root, `http://127.0.0.1:${drop.state.settings.port}`) } finally { await drop.stop(); await fs.rm(root, { recursive: true, force: true }) }
@@ -41,7 +41,7 @@ test('shares are public and directory browse/download works', async () => withDr
   assert.equal((await response.json()).entries[0].name, 'hello.txt')
   response = await fetch(`${base}/api/shares/${item.id}/download?path=hello.txt`)
   assert.equal(response.status, 200)
-  assert.equal(await response.text(), 'hello localdrop')
+  assert.equal(await response.text(), 'hello quickbridge')
 }))
 
 test('upload saves into data uploads when enabled', async () => withDrop(async (drop, root, base) => {
@@ -52,7 +52,7 @@ test('upload saves into data uploads when enabled', async () => withDrop(async (
   assert.equal(uploaded.type, 'file')
   assert.equal(uploaded.name, 'note.txt')
   assert.equal(drop.state.shares[0].id, uploaded.id)
-  const restarted = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
+  const restarted = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
   const snapshot = await restarted.snapshot()
   assert.equal(snapshot.shares[0].id, uploaded.id)
   assert.equal(snapshot.shares[0].status, 'active')
@@ -73,7 +73,7 @@ test('remove deletes uploaded file on disk but leaves user-shared files untouche
   await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'drop-me.txt')))
   assert.equal(drop.state.shares.find(x => x.id === uploaded.id), undefined)
   // 用户自选的分享源文件不被动
-  assert.equal((await fs.readFile(path.join(root, 'source', 'hello.txt'), 'utf8')), 'hello localdrop')
+  assert.equal((await fs.readFile(path.join(root, 'source', 'hello.txt'), 'utf8')), 'hello quickbridge')
   assert.equal(drop.state.shares.find(x => x.id === external.id).type, 'file')
 }))
 
@@ -92,7 +92,7 @@ test('clear deletes every inbox file but keeps user-shared source files', async 
   await drop.clear()
   await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'a.txt')))
   await assert.rejects(() => fs.access(path.join(root, 'data', 'uploads', 'b.txt')))
-  assert.equal((await fs.readFile(path.join(root, 'source', 'hello.txt'), 'utf8')), 'hello localdrop')
+  assert.equal((await fs.readFile(path.join(root, 'source', 'hello.txt'), 'utf8')), 'hello quickbridge')
   assert.equal(drop.state.shares.length, 0)
 }))
 
@@ -130,7 +130,7 @@ test('file download works publicly and token is not exposed to visitors', async 
   // 无密码后访客可直接下载
   let response = await fetch(`${base}/api/shares/${item.id}/download`)
   assert.equal(response.status, 200)
-  assert.equal(await response.text(), 'hello localdrop')
+  assert.equal(await response.text(), 'hello quickbridge')
   // 带 token 的直链同样可用
   response = await fetch(`${base}/api/shares/${item.id}/download?token=${token}`)
   assert.equal(response.status, 200)
@@ -140,7 +140,7 @@ test('file download works publicly and token is not exposed to visitors', async 
 }))
 
 test('public tunnel starts without any password setup', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-tunnel-nopw-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-tunnel-nopw-'))
   const fakeCloudflared = { install: async target => { await fs.writeFile(target, fakeWindowsExecutable()) } }
   const { EventEmitter } = require('node:events')
   const spawnImpl = () => {
@@ -152,7 +152,7 @@ test('public tunnel starts without any password setup', async () => {
     queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stdout.emit('data', 'https://nopw.trycloudflare.com\n'), 5) })
     return child
   }
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
   assert.equal(snapshot.tunnel.url, 'https://nopw.trycloudflare.com')
@@ -162,7 +162,7 @@ test('public tunnel starts without any password setup', async () => {
 
 test('public tunnel replaces a truncated Windows executable cache', async () => {
   if (process.platform !== 'win32') return
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-corrupt-bin-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-corrupt-bin-'))
   const executable = path.join(root, 'data', 'bin', 'cloudflared.exe')
   await fs.mkdir(path.dirname(executable), { recursive: true })
   await fs.writeFile(executable, fakeWindowsExecutable().subarray(0, 700))
@@ -180,7 +180,7 @@ test('public tunnel replaces a truncated Windows executable cache', async () => 
     queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stdout.emit('data', 'https://repaired.trycloudflare.com\n'), 5) })
     return child
   }
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
   await drop.updateSettings({ ip: '127.0.0.1', port: 47890 })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
@@ -191,11 +191,11 @@ test('public tunnel replaces a truncated Windows executable cache', async () => 
 })
 
 test('public tunnel reports spawn errors instead of UNKNOWN', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-spawn-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-spawn-'))
   const fakeCloudflared = {
     install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) },
   }
-  const drop = new LocalDrop({
+  const drop = new QuickBridge({
     dataDir: path.join(root, 'data'),
     siteDir: path.resolve(__dirname, '../dist'),
     cloudflaredModule: fakeCloudflared,
@@ -220,7 +220,7 @@ test('public tunnel reports spawn errors instead of UNKNOWN', async () => {
 
 test('public tunnel retries Windows spawn UNKNOWN with shell fallback', async () => {
   if (process.platform !== 'win32') return
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-spawn-fallback-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-spawn-fallback-'))
   const fakeCloudflared = { install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) } }
   let calls = 0
   let fallbackArgs
@@ -237,7 +237,7 @@ test('public tunnel retries Windows spawn UNKNOWN with shell fallback', async ()
     else queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stderr.emit('data', 'https://fallback.trycloudflare.com\n'), 5) })
     return child
   }
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
   await drop.updateSettings({ ip: '127.0.0.1', port: 47892 })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
@@ -253,7 +253,7 @@ test('public tunnel retries Windows spawn UNKNOWN with shell fallback', async ()
 
 test('public tunnel handles synchronous Windows spawn UNKNOWN', async () => {
   if (process.platform !== 'win32') return
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-spawn-sync-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-spawn-sync-'))
   const fakeCloudflared = { install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) } }
   let calls = 0
   const { EventEmitter } = require('node:events')
@@ -268,7 +268,7 @@ test('public tunnel handles synchronous Windows spawn UNKNOWN', async () => {
     queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stderr.emit('data', 'https://sync-fallback.trycloudflare.com\n'), 5) })
     return child
   }
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
   await drop.updateSettings({ ip: '127.0.0.1', port: 47893 })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
@@ -313,9 +313,9 @@ test('origin verification handles public https tunnel and blocks untrusted cross
 }))
 
 test('snapshot returns tunnel statusText and progress fields correctly', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-tunnel-fields-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'quickbridge-tunnel-fields-'))
   const fakeCloudflared = { install: async executable => { await fs.writeFile(executable, fakeWindowsExecutable()) } }
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared })
+  const drop = new QuickBridge({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared })
   const initial = await drop.snapshot()
   assert.equal(initial.tunnel.statusText, null)
   assert.equal(initial.tunnel.progress, 0)
