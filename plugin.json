@@ -1,4 +1,10 @@
 {
+  "name": "localdrop",
+  "pluginName": "局域网文件分享",
+  "description": "极速、优雅、安全的局域网与公网多端文件及文本分享工具",
+  "author": "idcpj",
+  "homepage": "https://www.github.com/idcpj",
+  "version": "1.1.0",
   "main": "index.html",
   "logo": "logo.png",
   "preload": "plugin.js",

@@ -32,9 +32,24 @@ utoolsApi?.onPluginEnter?.(({ code, type, payload }) => {
       notify()
     })
   }
+  else if (code === 'share-text' || type === 'over') {
+    const text = typeof payload === 'string' ? payload : payload?.text || ''
+    pending = { type: 'text', status: 'processing' }
+    notify()
+    fileShareQueue = fileShareQueue.catch(() => {}).then(async () => {
+      if (!text.trim()) throw new Error('没有收到可分享的文本内容')
+      const autoStarted = !drop.server
+      if (autoStarted) await drop.start()
+      const item = await drop.createText(null, text)
+      pending = { type: 'text', status: 'done', autoStarted, name: item.name }
+      notify()
+    }).catch(error => {
+      pending = { type: 'text', status: 'error', error: error.message || '文本分享失败' }
+      notify()
+    })
+  }
   else {
-    if (code === 'share-text' || type === 'over') pending = { type: 'text', text: typeof payload === 'string' ? payload : payload?.text || '' }
-    else pending = null
+    pending = null
     notify()
   }
 })
@@ -48,15 +63,12 @@ window.localdrop = {
   start: () => drop.start(),
   stop: () => drop.stop(),
   updateSettings: patch => drop.updateSettings(patch),
-  createText: (name, text) => drop.createText(name, text),
   addPaths: paths => drop.addPaths(paths),
   remove: id => { drop.remove(id); return drop.snapshot() },
   clear: () => { drop.clear(); return drop.snapshot() },
   pending: () => pending,
   consumePending: () => { pending = null; notify() },
   onPending: callback => { listeners.add(callback); return () => listeners.delete(callback) },
-  chooseFiles: () => utoolsApi?.showOpenDialog?.({ properties: ['openFile', 'multiSelections'] }) || [],
-  chooseFolder: () => utoolsApi?.showOpenDialog?.({ properties: ['openDirectory'] }) || [],
   copy: value => utoolsApi?.copyText?.(value),
   openUrl: value => utoolsApi?.shellOpenExternal ? utoolsApi.shellOpenExternal(value) : window.open(value, '_blank'),
   startTunnel: () => drop.startTunnel(),

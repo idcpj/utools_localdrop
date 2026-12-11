@@ -26,33 +26,26 @@ async function withDrop(fn) {
   await fs.mkdir(source)
   await fs.writeFile(path.join(source, 'hello.txt'), 'hello localdrop')
   const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 45678 + Math.floor(Math.random() * 1000), password: 'secret123', allowUpload: true })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 45678 + Math.floor(Math.random() * 1000), allowUpload: true })
   await drop.start()
   try { return await fn(drop, root, `http://127.0.0.1:${drop.state.settings.port}`) } finally { await drop.stop(); await fs.rm(root, { recursive: true, force: true }) }
 }
 
-test('password protects shares and directory download works', async () => withDrop(async (drop, root, base) => {
+test('shares are public and directory browse/download works', async () => withDrop(async (drop, root, base) => {
   const item = (await drop.addPaths([path.join(root, 'source')]))[0]
   let response = await fetch(`${base}/api/shares`)
-  assert.equal(response.status, 401)
-  response = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'secret123' }) })
-  assert.equal(response.status, 200)
-  const cookie = response.headers.get('set-cookie').split(';')[0]
-  response = await fetch(`${base}/api/shares`, { headers: { cookie } })
   assert.equal(response.status, 200)
   assert.equal((await response.json()).shares[0].id, item.id)
-  response = await fetch(`${base}/api/shares/${item.id}/browse`, { headers: { cookie } })
+  response = await fetch(`${base}/api/shares/${item.id}/browse`)
   assert.equal(response.status, 200)
   assert.equal((await response.json()).entries[0].name, 'hello.txt')
-  response = await fetch(`${base}/api/shares/${item.id}/download?path=hello.txt`, { headers: { cookie } })
+  response = await fetch(`${base}/api/shares/${item.id}/download?path=hello.txt`)
   assert.equal(response.status, 200)
   assert.equal(await response.text(), 'hello localdrop')
 }))
 
 test('upload saves into data uploads when enabled', async () => withDrop(async (drop, root, base) => {
-  const response = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'secret123' }) })
-  const cookie = response.headers.get('set-cookie').split(';')[0]
-  const upload = await fetch(`${base}/api/uploads?name=note.txt`, { method: 'POST', headers: { cookie }, body: 'uploaded' })
+  const upload = await fetch(`${base}/api/uploads?name=note.txt`, { method: 'POST', body: 'uploaded' })
   assert.equal(upload.status, 201)
   const uploaded = await upload.json()
   assert.equal((await fs.readFile(path.join(root, 'data', 'uploads', 'note.txt'))).toString(), 'uploaded')
@@ -69,22 +62,39 @@ test('upload saves into data uploads when enabled', async () => withDrop(async (
   assert.equal(await downloaded.text(), 'uploaded')
 }))
 
-test('file download token works without a session and is not exposed to visitors', async () => withDrop(async (drop, root, base) => {
+test('file download works publicly and token is not exposed to visitors', async () => withDrop(async (drop, root, base) => {
   const item = (await drop.addPaths([path.join(root, 'source', 'hello.txt')]))[0]
   const token = drop.state.shares.find(share => share.id === item.id).downloadToken
+  // 无密码后访客可直接下载
   let response = await fetch(`${base}/api/shares/${item.id}/download`)
-  assert.equal(response.status, 401)
-  response = await fetch(`${base}/api/shares/${item.id}/download?token=${token}`)
   assert.equal(response.status, 200)
   assert.equal(await response.text(), 'hello localdrop')
-  response = await fetch(`${base}/api/shares`)
-  assert.equal(response.status, 401)
+  // 带 token 的直链同样可用
+  response = await fetch(`${base}/api/shares/${item.id}/download?token=${token}`)
+  assert.equal(response.status, 200)
+  // 列表接口不暴露 downloadToken
+  const list = await (await fetch(`${base}/api/shares`)).json()
+  assert.equal(list.shares[0].downloadToken, undefined)
 }))
 
-test('public tunnel requires a site password', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-tunnel-'))
-  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist') })
-  await assert.rejects(() => drop.startTunnel(), /站点密码/)
+test('public tunnel starts without any password setup', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'localdrop-tunnel-nopw-'))
+  const fakeCloudflared = { install: async target => { await fs.writeFile(target, fakeWindowsExecutable()) } }
+  const { EventEmitter } = require('node:events')
+  const spawnImpl = () => {
+    const child = new EventEmitter()
+    child.killed = false
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => { child.killed = true; child.emit('exit', 0, 'SIGINT') }
+    queueMicrotask(() => { child.emit('spawn'); setTimeout(() => child.stdout.emit('data', 'https://nopw.trycloudflare.com\n'), 5) })
+    return child
+  }
+  const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
+  drop.server = { closeAllConnections() {}, close(callback) { callback() } }
+  const snapshot = await drop.startTunnel()
+  assert.equal(snapshot.tunnel.url, 'https://nopw.trycloudflare.com')
+  await drop.stop()
   await fs.rm(root, { recursive: true, force: true })
 })
 
@@ -109,7 +119,7 @@ test('public tunnel replaces a truncated Windows executable cache', async () => 
     return child
   }
   const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47890, password: 'secret123' })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 47890 })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
   assert.equal(installs, 1)
@@ -138,7 +148,7 @@ test('public tunnel reports spawn errors instead of UNKNOWN', async () => {
       return child
     },
   })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47891, password: 'secret123' })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 47891 })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   await assert.rejects(() => drop.startTunnel(), /cloudflared 启动失败：EACCES/)
   assert.match(drop.tunnelError, /EACCES/)
@@ -166,7 +176,7 @@ test('public tunnel retries Windows spawn UNKNOWN with shell fallback', async ()
     return child
   }
   const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47892, password: 'secret123' })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 47892 })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
   assert.equal(calls, 2)
@@ -197,7 +207,7 @@ test('public tunnel handles synchronous Windows spawn UNKNOWN', async () => {
     return child
   }
   const drop = new LocalDrop({ dataDir: path.join(root, 'data'), siteDir: path.resolve(__dirname, '../dist'), cloudflaredModule: fakeCloudflared, spawnImpl })
-  await drop.updateSettings({ ip: '127.0.0.1', port: 47893, password: 'secret123' })
+  await drop.updateSettings({ ip: '127.0.0.1', port: 47893 })
   drop.server = { closeAllConnections() {}, close(callback) { callback() } }
   const snapshot = await drop.startTunnel()
   assert.equal(calls, 2)
@@ -210,37 +220,30 @@ test('origin verification handles public https tunnel and blocks untrusted cross
   // 设置模拟的公网隧道地址
   drop.tunnelUrl = 'https://demo-tunnel.trycloudflare.com'
 
-  // 1. 本地合法 Origin 应该通过
-  const localRes = await fetch(`${base}/api/auth/login`, {
+  // 1. 本地合法 Origin 的上传应该通过（withDrop 已开启 allowUpload）
+  const localRes = await fetch(`${base}/api/uploads?name=local.txt`, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'origin': base,
-    },
-    body: JSON.stringify({ password: 'secret123' }),
+    headers: { origin: base },
+    body: 'local',
   })
-  assert.equal(localRes.status, 200)
+  assert.equal(localRes.status, 201)
 
-  // 2. 公网 HTTPS 隧道 Origin 应该通过
-  const tunnelRes = await fetch(`${base}/api/auth/login`, {
+  // 2. 公网 HTTPS 隧道 Origin 的上传应该通过
+  const tunnelRes = await fetch(`${base}/api/uploads?name=tunnel.txt`, {
     method: 'POST',
     headers: {
-      'content-type': 'application/json',
-      'origin': 'https://demo-tunnel.trycloudflare.com',
-      'host': 'demo-tunnel.trycloudflare.com',
+      origin: 'https://demo-tunnel.trycloudflare.com',
+      host: 'demo-tunnel.trycloudflare.com',
     },
-    body: JSON.stringify({ password: 'secret123' }),
+    body: 'tunnel',
   })
-  assert.equal(tunnelRes.status, 200)
+  assert.equal(tunnelRes.status, 201)
 
   // 3. 恶意第三方的跨站 Origin 应该被拒绝并返回 403 请求来源无效
-  const evilRes = await fetch(`${base}/api/auth/login`, {
+  const evilRes = await fetch(`${base}/api/uploads?name=evil.txt`, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'origin': 'https://malicious-attacker.com',
-    },
-    body: JSON.stringify({ password: 'secret123' }),
+    headers: { origin: 'https://malicious-attacker.com' },
+    body: 'evil',
   })
   assert.equal(evilRes.status, 403)
   const evilJson = await evilRes.json()
@@ -266,4 +269,3 @@ test('snapshot returns tunnel statusText and progress fields correctly', async (
   assert.equal(stopped.tunnel.progress, 0)
   await fs.rm(root, { recursive: true, force: true })
 })
-

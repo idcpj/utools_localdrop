@@ -45,19 +45,6 @@ async function readJson(req, max = 1024 * 1024) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw Object.assign(new Error('JSON 格式无效'), { code: 400 }) }
 }
 
-function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  return `${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`
-}
-
-function verifyPassword(password, stored) {
-  if (!stored) return true
-  const [salt, hash] = stored.split(':')
-  if (!salt || !hash) return false
-  const actual = crypto.scryptSync(password, salt, 64)
-  const expected = Buffer.from(hash, 'hex')
-  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected)
-}
-
 function inside(root, target) {
   const rel = path.relative(root, target)
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
@@ -300,15 +287,15 @@ class LocalDrop {
     this.file = path.join(dataDir, 'state.json')
     let saved = {}
     try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
-    this.state = { settings: { port: 43881, ip: addresses()[0]?.address || '127.0.0.1', autoStart: false, allowUpload: false, passwordHash: null, ...saved.settings }, shares: saved.shares || [] }
+    saved.settings = saved.settings || {}
+    delete saved.settings.passwordHash // 旧版本的站点密码已随功能一并移除
+    this.state = { settings: { port: 43881, ip: addresses()[0]?.address || '127.0.0.1', autoStart: false, allowUpload: false, ...saved.settings }, shares: saved.shares || [] }
     let changed = false
     for (const item of this.state.shares) {
       if (item.type === 'file' && !item.downloadToken) { item.downloadToken = crypto.randomBytes(24).toString('hex'); changed = true }
     }
     if (changed) this.persist()
     this.server = null
-    this.sessions = new Map()
-    this.attempts = new Map()
     this.tunnel = null
     this.tunnelUrl = null
     this.tunnelError = null
@@ -337,8 +324,8 @@ class LocalDrop {
       }
       return publicShare({ ...item, status, size }, true)
     }))
-    const { passwordHash, ...settings } = this.state.settings
-    return { settings: { ...settings, hasPassword: !!passwordHash }, shares, running: !!this.server, addresses: addresses(), url: this.server ? `http://${settings.ip}:${settings.port}` : null, tunnel: { running: !!this.tunnel, starting: this.tunnelStarting, url: this.tunnelUrl, error: this.tunnelError, statusText: this.tunnelStatusText, progress: this.tunnelProgress } }
+    const settings = this.state.settings
+    return { settings: { ...settings }, shares, running: !!this.server, addresses: addresses(), url: this.server ? `http://${settings.ip}:${settings.port}` : null, tunnel: { running: !!this.tunnel, starting: this.tunnelStarting, url: this.tunnelUrl, error: this.tunnelError, statusText: this.tunnelStatusText, progress: this.tunnelProgress } }
   }
 
   async createText(name, text) {
@@ -380,12 +367,6 @@ class LocalDrop {
     }
     if (patch.autoStart !== undefined) this.state.settings.autoStart = !!patch.autoStart
     if (patch.allowUpload !== undefined) this.state.settings.allowUpload = !!patch.allowUpload
-    if (patch.password !== undefined) {
-      if (patch.password && (patch.password.length < 6 || patch.password.length > 128)) throw new Error('密码长度需为 6–128 个字符')
-      if (!patch.password && this.tunnel) await this.stopTunnel()
-      this.state.settings.passwordHash = patch.password ? hashPassword(patch.password) : null
-      this.sessions.clear()
-    }
     if (this.server && (old.ip !== this.state.settings.ip || old.port !== this.state.settings.port)) {
       await this.stop()
       try { await this.start() } catch (error) {
@@ -417,14 +398,12 @@ class LocalDrop {
     if (!this.server) return this.snapshot()
     const server = this.server
     this.server = null
-    this.sessions.clear()
     server.closeAllConnections?.()
     await new Promise(resolve => server.close(resolve))
     return this.snapshot()
   }
 
   async startTunnel() {
-    if (!this.state.settings.passwordHash) throw new Error('开启公网分享前请先设置站点密码')
     if (this.tunnel) return this.snapshot()
     if (this.tunnelPromise) return this.tunnelPromise
     const generation = ++this.tunnelGeneration
@@ -596,15 +575,6 @@ class LocalDrop {
     return this.snapshot()
   }
 
-  authorized(req) {
-    if (!this.state.settings.passwordHash) return true
-    const cookie = /(?:^|;\s*)localdrop=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')
-    const expiry = cookie && this.sessions.get(cookie[1])
-    if (!expiry) return false
-    if (expiry < Date.now()) { this.sessions.delete(cookie[1]); return false }
-    return true
-  }
-
   async handle(req, res) {
     const url = new URL(req.url, 'http://localdrop.invalid')
     const pathname = url.pathname
@@ -634,36 +604,8 @@ class LocalDrop {
       } catch {}
       if (!valid) return json(res, 403, { error: '请求来源无效' })
     }
-    if (pathname === '/api/health') return json(res, 200, { ok: true, passwordRequired: !!this.state.settings.passwordHash })
-    if (pathname === '/api/auth/status') return json(res, 200, { authenticated: this.authorized(req), passwordRequired: !!this.state.settings.passwordHash })
-    if (pathname === '/api/auth/login' && req.method === 'POST') {
-      const key = req.socket.remoteAddress || 'unknown'
-      const attempt = this.attempts.get(key) || { count: 0, until: 0 }
-      if (attempt.until > Date.now()) return json(res, 429, { error: '尝试过多，请稍后再试' })
-      const body = await readJson(req, 4096)
-      if (!verifyPassword(String(body.password || ''), this.state.settings.passwordHash)) {
-        attempt.count++
-        attempt.until = attempt.count >= 5 ? Date.now() + 60_000 : 0
-        this.attempts.set(key, attempt)
-        return json(res, 401, { error: '密码错误' })
-      }
-      this.attempts.delete(key)
-      const token = crypto.randomBytes(32).toString('hex')
-      this.sessions.set(token, Date.now() + 12 * 60 * 60_000)
-      res.setHeader('Set-Cookie', `localdrop=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`)
-      return json(res, 200, { ok: true })
-    }
-    if (pathname === '/api/auth/logout' && req.method === 'POST') {
-      const token = /(?:^|;\s*)localdrop=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1]
-      if (token) this.sessions.delete(token)
-      res.setHeader('Set-Cookie', 'localdrop=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
-      return json(res, 200, { ok: true })
-    }
+    if (pathname === '/api/health') return json(res, 200, { ok: true })
     if (pathname.startsWith('/api/')) {
-      const downloadRoute = /^\/api\/shares\/([a-f0-9-]+)\/download$/.exec(pathname)
-      const downloadItem = downloadRoute && this.state.shares.find(item => item.id === downloadRoute[1])
-      const hasDirectDownloadToken = downloadItem?.type === 'file' && downloadItem.downloadToken && url.searchParams.get('token') === downloadItem.downloadToken
-      if (!hasDirectDownloadToken && !this.authorized(req)) return json(res, 401, { error: '请先输入站点密码' })
       if (pathname === '/api/shares' && req.method === 'GET') {
         const snap = await this.snapshot()
         return json(res, 200, { shares: snap.shares.map(({ downloadToken, ...item }) => item), allowUpload: snap.settings.allowUpload })
@@ -680,8 +622,6 @@ class LocalDrop {
   async shareRequest(req, res, id, action, url) {
     const item = this.state.shares.find(x => x.id === id)
     if (!item) return json(res, 404, { error: '分享项不存在' })
-    const directDownload = action === 'download' && item.type === 'file' && item.downloadToken && url.searchParams.get('token') === item.downloadToken
-    if (!directDownload && !this.authorized(req)) return json(res, 401, { error: '请先输入站点密码' })
     if (item.type === 'text') {
       if (action !== 'content') return json(res, 400, { error: '文本只能查看' })
       return json(res, 200, { name: item.name, text: item.textContent })

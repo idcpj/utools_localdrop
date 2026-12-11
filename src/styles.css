@@ -5,9 +5,9 @@
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-feature-settings: "calt" 1, "kern" 1, "liga" 1, "ss03" 1;
-  color: #cdcdcd;
-  background-color: #07080a;
-  color-scheme: dark;
+  color: #1b1c1e;
+  background-color: #f5f6f8;
+  color-scheme: light;
 }
 
 * {
@@ -17,8 +17,8 @@
 body {
   margin: 0;
   min-width: 320px;
-  background-color: #07080a;
-  color: #cdcdcd;
+  background-color: #f5f6f8;
+  color: #1b1c1e;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -38,11 +38,11 @@ button:disabled {
 }
 
 ::selection {
-  background: rgba(255, 255, 255, 0.2);
-  color: #ffffff;
+  background: rgba(0, 0, 0, 0.12);
+  color: #1b1c1e;
 }
 
-/* Custom Sleek Scrollbar */
+/* Sleek Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -51,39 +51,39 @@ button:disabled {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #242728;
+  background: #d4d5da;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a3d40;
+  background: #b8b9bf;
 }
 
-/* Raycast Component Primitives */
+/* Component Primitives */
 .raycast-card {
-  background-color: #0d0d0d;
-  border: 1px solid #242728;
+  background-color: #ffffff;
+  border: 1px solid #e4e5e9;
   border-radius: 10px;
-  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s;
 }
 
 .raycast-card-elevated {
-  background-color: #101111;
-  border: 1px solid #242728;
+  background-color: #f9fafb;
+  border: 1px solid #e4e5e9;
   border-radius: 10px;
 }
 
 .raycast-card-subtle {
-  background-color: #0d0d0d;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: #ffffff;
+  border: 1px solid #ececf0;
   border-radius: 8px;
 }
 
 .raycast-input {
   width: 100%;
-  background-color: #101111;
-  border: 1px solid #242728;
+  background-color: #ffffff;
+  border: 1px solid #d8d9de;
   border-radius: 8px;
-  color: #f4f4f6;
+  color: #1b1c1e;
   padding: 8px 12px;
   outline: none;
   font-size: 14px;
@@ -92,16 +92,16 @@ button:disabled {
 }
 
 .raycast-input:focus {
-  border-color: rgba(255, 255, 255, 0.28);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
-  background-color: #141517;
+  border-color: #1b1c1e;
+  box-shadow: 0 0 0 1px rgba(27, 28, 30, 0.2);
+  background-color: #ffffff;
 }
 
 .raycast-input::placeholder {
-  color: #6a6b6c;
+  color: #b0b1b6;
 }
 
-/* Raycast Buttons */
+/* Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -123,78 +123,78 @@ button:disabled {
   transform: scale(0.98);
 }
 
-/* Primary CTA: Crisp White Pill / Rounded with Pure Black Text */
+/* Primary CTA: Solid black pill on white canvas */
 .btn-primary {
-  background-color: #ffffff;
-  color: #000000;
+  background-color: #1b1c1e;
+  color: #ffffff;
   font-weight: 550;
-  border-color: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  border-color: #1b1c1e;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background-color: #e8e8e8;
-  border-color: #e8e8e8;
+  background-color: #000000;
+  border-color: #000000;
 }
 
-/* Secondary Button: Elevated Dark with Hairline Border */
+/* Secondary Button: White with hairline border */
 .btn-secondary {
-  background-color: #101111;
-  color: #f4f4f6;
-  border-color: #242728;
+  background-color: #ffffff;
+  color: #1b1c1e;
+  border-color: #d8d9de;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background-color: #18191b;
-  border-color: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  background-color: #f0f1f3;
+  border-color: #b8b9bf;
+  color: #000000;
 }
 
 /* Tertiary / Card-Button */
 .btn-tertiary {
-  background-color: #121212;
-  color: #cdcdcd;
-  border-color: #242728;
+  background-color: #f5f6f8;
+  color: #55565a;
+  border-color: #e4e5e9;
 }
 
 .btn-tertiary:hover:not(:disabled) {
-  background-color: #1c1d20;
-  color: #ffffff;
+  background-color: #ececf0;
+  color: #1b1c1e;
 }
 
-/* Ghost Button: Inky transparent with subtle highlight */
+/* Ghost Button */
 .btn-ghost {
   background-color: transparent;
-  color: #9c9c9d;
+  color: #8a8b90;
   border-color: transparent;
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background-color: rgba(255, 255, 255, 0.06);
-  color: #f4f4f6;
+  background-color: rgba(0, 0, 0, 0.05);
+  color: #1b1c1e;
 }
 
 /* Destructive Button */
 .btn-danger-ghost {
   background-color: transparent;
-  color: #9c9c9d;
+  color: #8a8b90;
   border-color: transparent;
 }
 
 .btn-danger-ghost:hover:not(:disabled) {
-  background-color: rgba(255, 97, 97, 0.12);
-  color: #ff6161;
+  background-color: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
 }
 
-/* Raycast Keycap */
+/* Keycap */
 .keycap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #18191c 0%, #0d0d0f 100%);
-  border: 1px solid #2b2e30;
-  box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.6), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
-  color: #9c9c9d;
+  background: linear-gradient(180deg, #ffffff 0%, #f0f1f3 100%);
+  border: 1px solid #d8d9de;
+  box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.06);
+  color: #8a8b90;
   font-family: inherit;
   font-size: 11px;
   font-weight: 500;
@@ -206,7 +206,7 @@ button:disabled {
   user-select: none;
 }
 
-/* Raycast Pill Tabs */
+/* Pill Tabs */
 .pill-tab {
   display: inline-flex;
   align-items: center;
@@ -215,28 +215,28 @@ button:disabled {
   border-radius: 9999px;
   font-size: 13px;
   font-weight: 500;
-  color: #9c9c9d;
+  color: #8a8b90;
   background-color: transparent;
   border: 1px solid transparent;
   transition: all 0.15s ease;
 }
 
 .pill-tab:hover {
-  color: #f4f4f6;
-  background-color: rgba(255, 255, 255, 0.04);
+  color: #1b1c1e;
+  background-color: rgba(0, 0, 0, 0.04);
 }
 
 .pill-tab-active {
-  color: #ffffff;
-  background-color: #141517;
-  border-color: #242728;
+  color: #1b1c1e;
+  background-color: #ececf0;
+  border-color: #d8d9de;
 }
 
-/* Raycast Badges */
+/* Badges */
 .badge-info-soft {
-  background-color: rgba(87, 193, 255, 0.12);
-  color: #57c1ff;
-  border: 1px solid rgba(87, 193, 255, 0.25);
+  background-color: rgba(47, 129, 247, 0.10);
+  color: #2f81f7;
+  border: 1px solid rgba(47, 129, 247, 0.22);
   font-size: 11px;
   font-weight: 500;
   border-radius: 4px;
@@ -247,9 +247,9 @@ button:disabled {
 }
 
 .badge-green-soft {
-  background-color: rgba(89, 212, 153, 0.12);
-  color: #59d499;
-  border: 1px solid rgba(89, 212, 153, 0.25);
+  background-color: rgba(22, 163, 74, 0.10);
+  color: #16a34a;
+  border: 1px solid rgba(22, 163, 74, 0.22);
   font-size: 11px;
   font-weight: 500;
   border-radius: 4px;
@@ -260,9 +260,9 @@ button:disabled {
 }
 
 .badge-yellow-soft {
-  background-color: rgba(255, 197, 51, 0.12);
-  color: #ffc533;
-  border: 1px solid rgba(255, 197, 51, 0.25);
+  background-color: rgba(217, 119, 6, 0.10);
+  color: #d97706;
+  border: 1px solid rgba(217, 119, 6, 0.22);
   font-size: 11px;
   font-weight: 500;
   border-radius: 4px;
@@ -273,9 +273,9 @@ button:disabled {
 }
 
 .badge-red-soft {
-  background-color: rgba(255, 97, 97, 0.12);
-  color: #ff6161;
-  border: 1px solid rgba(255, 97, 97, 0.25);
+  background-color: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+  border: 1px solid rgba(220, 38, 38, 0.20);
   font-size: 11px;
   font-weight: 500;
   border-radius: 4px;
@@ -286,9 +286,9 @@ button:disabled {
 }
 
 .badge-neutral {
-  background-color: #121212;
-  color: #9c9c9d;
-  border: 1px solid #242728;
+  background-color: #f0f1f3;
+  color: #55565a;
+  border: 1px solid #e4e5e9;
   font-size: 11px;
   font-weight: 500;
   border-radius: 4px;
@@ -298,15 +298,15 @@ button:disabled {
   gap: 4px;
 }
 
-/* Raycast Hero Stripe Decorative Effect */
+/* Hero Stripe: subtle blue accent line */
 .raycast-hero-stripe {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent 0%, #ff5757 30%, #ff7357 50%, #a1131a 80%, transparent 100%);
-  opacity: 0.85;
+  background: linear-gradient(90deg, transparent 0%, #2f81f7 50%, transparent 100%);
+  opacity: 0.6;
 }
 
 /* Command Palette Row */
@@ -322,13 +322,13 @@ button:disabled {
 }
 
 .command-row:hover {
-  background-color: #121212;
-  border-color: #242728;
+  background-color: #f5f6f8;
+  border-color: #e4e5e9;
 }
 
 .command-row-active {
-  background-color: #161719;
-  border-color: rgba(255, 255, 255, 0.12);
+  background-color: #ececf0;
+  border-color: #d8d9de;
 }
 
 /* App Icon Tile */
@@ -337,7 +337,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  background-color: #121212;
-  border: 1px solid #242728;
+  background-color: #f0f1f3;
+  border: 1px solid #e4e5e9;
   flex-shrink: 0;
 }

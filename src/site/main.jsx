@@ -14,11 +14,8 @@ import {
   HardDrive,
   LayoutGrid,
   List,
-  LockKeyhole,
-  LogOut,
   Search,
   ShieldAlert,
-  ShieldCheck,
   UploadCloud,
   X,
 } from 'lucide-react'
@@ -27,7 +24,7 @@ import '../styles.css'
 const size = n => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n || 0} B`)
 
 async function get(url) {
-  const res = await fetch(url, { credentials: 'same-origin' })
+  const res = await fetch(url)
   const value = await res.json()
   if (!res.ok) throw new Error(value.error || '请求失败')
   return value
@@ -40,12 +37,10 @@ function contentUrl(id, action, parts = []) {
 }
 
 function App() {
-  const [auth, setAuth] = useState(null)
-  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const toastTimer = useRef(null)
-  const [loading, setLoading] = useState(false)
+  const [booting, setBooting] = useState(true)
   const [shares, setShares] = useState([])
   const [allowUpload, setAllowUpload] = useState(false)
   const [selected, setSelected] = useState(null)
@@ -102,14 +97,10 @@ function App() {
   }
 
   useEffect(() => {
-    get('/api/auth/status')
-      .then(data => {
-        setAuth(data)
-        if (data.authenticated) loadShares().catch(e => setError(e.message))
-      })
+    loadShares()
       .catch(e => {
-        if (location.port === '5178' || location.port === '5173') {
-          setAuth({ authenticated: true, passwordRequired: false })
+        // vite dev 端口下没有内置后端，填充 mock 数据便于调试
+        if (location.port === '5173' || location.port === '5178') {
           setShares([
             { id: '1', name: 'Design_System_Spec.pdf', type: 'file', size: 14155776, createdAt: Date.now() - 3600000, status: 'active' },
             { id: '2', name: 'UI_Icons_Export', type: 'directory', size: 48549888, createdAt: Date.now() - 10800000, status: 'active' },
@@ -120,6 +111,7 @@ function App() {
         }
         setError(e.message)
       })
+      .finally(() => setBooting(false))
   }, [])
 
   // Keyboard shortcut '/' to search
@@ -133,36 +125,6 @@ function App() {
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [selected])
-
-  async function login(e) {
-    e.preventDefault()
-    setLoading(true)
-    setError('')
-    try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error)
-      setAuth({ authenticated: true, passwordRequired: true })
-      setPassword('')
-      await loadShares()
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST' })
-    setAuth({ authenticated: false, passwordRequired: true })
-    setSelected(null)
-    setShares([])
-    history.replaceState(null, '', '/')
-  }
 
   async function open(item) {
     setError('')
@@ -204,7 +166,7 @@ function App() {
     setError('')
     setDownload({ name, loaded: 0, total: 0, progress: 0 })
     try {
-      const response = await fetch(url, { credentials: 'same-origin' })
+      const response = await fetch(url)
       if (!response.ok) {
         const value = await response.json().catch(() => ({}))
         throw new Error(value.error || '下载失败')
@@ -283,10 +245,10 @@ function App() {
   const shown = shares.filter(x => x.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
 
   // Initial loading screen
-  if (!auth) {
+  if (booting) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#07080a] text-[#9c9c9d] font-sans">
-        <div className="app-icon-tile h-10 w-10 animate-pulse text-white mb-3">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#f5f6f8] text-[#8a8b90] font-sans">
+        <div className="app-icon-tile h-10 w-10 animate-pulse mb-3">
           <ArrowDownToLine size={20} />
         </div>
         <p className="text-xs">正在连接 LocalDrop 分享站点…</p>
@@ -294,68 +256,16 @@ function App() {
     )
   }
 
-  // Raycast Password Login Portal
-  if (!auth.authenticated) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#07080a] px-4 font-sans selection:bg-white/20 selection:text-white">
-        <div className="raycast-card relative w-full max-w-sm overflow-hidden p-6 sm:p-8 text-center shadow-raycast-modal">
-          <div className="raycast-hero-stripe" />
-
-          <div className="app-icon-tile mx-auto mb-4 h-12 w-12 bg-[#121212] text-white">
-            <LockKeyhole size={22} className="text-[#57c1ff]" />
-          </div>
-
-          <h1 className="text-base font-semibold tracking-tight text-[#f4f4f6]">访问受限 · LocalDrop</h1>
-          <p className="mt-1 text-xs text-[#9c9c9d]">此分享空间设置了密码保护，请输入访问密码继续</p>
-
-          <form onSubmit={login} className="mt-6 text-left">
-            <label className="text-[11px] font-medium text-[#9c9c9d]">站点密码</label>
-            <input
-              autoFocus
-              type="password"
-              className="raycast-input mt-1.5 h-10"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="请输入密码"
-            />
-
-            <button
-              disabled={loading || !password}
-              className="btn btn-primary mt-4 w-full h-10 text-xs font-semibold"
-            >
-              {loading ? '正在验证…' : '验证并进入空间'}
-              <ArrowRight size={14} />
-            </button>
-          </form>
-
-          {error && (
-            <div
-              role="alert"
-              className="mt-4 flex items-center justify-center gap-1.5 rounded border border-[#ff6161]/30 bg-[#ff6161]/10 p-2 text-xs text-[#ff6161]"
-            >
-              <ShieldAlert size={13} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <div className="mt-6 border-t border-[#242728]/70 pt-4 text-[11px] text-[#6a6b6c]">
-            局域网高速传输 · 安全加密连接
-          </div>
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div className="min-h-screen bg-[#07080a] text-[#cdcdcd] font-sans selection:bg-white/20 selection:text-white flex flex-col">
-      {/* Raycast HUD Floating Notification */}
+    <div className="min-h-screen bg-[#f5f6f8] text-[#1b1c1e] font-sans selection:bg-black/10 selection:text-[#1b1c1e] flex flex-col">
+      {/* Toast Notification */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 rounded-lg border border-[#242728] bg-[#101111]/95 px-4 py-2.5 text-xs font-medium text-[#f4f4f6] shadow-raycast-hud backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-200"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 rounded-lg border border-[#e4e5e9] bg-white/95 px-4 py-2.5 text-xs font-medium text-[#1b1c1e] shadow-raycast-hud backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-200"
         >
-          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#59d499]/20 text-[#59d499]">
+          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#16a34a]/15 text-[#16a34a]">
             <Check size={11} strokeWidth={3} />
           </span>
           <span>{toast}</span>
@@ -363,69 +273,43 @@ function App() {
       )}
 
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#242728] bg-[#07080a]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#e4e5e9] bg-[#f5f6f8]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <button onClick={back} className="flex items-center gap-3 text-left group">
-            <div className="app-icon-tile h-9 w-9 bg-[#121212] border-[#242728] text-white group-hover:border-white/20">
+            <div className="app-icon-tile h-9 w-9">
               <ArrowDownToLine size={18} strokeWidth={2.2} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold tracking-tight text-[#f4f4f6]">LocalDrop</span>
-                <span className="badge-neutral text-[10px] py-0.5">Share</span>
-              </div>
-              <span className="text-[11px] text-[#9c9c9d] block -mt-0.5">即时文件分享空间</span>
+              <span className="block text-sm font-semibold tracking-tight text-[#1b1c1e]">LocalDrop</span>
+              <span className="block text-[11px] text-[#8a8b90] -mt-0.5">即时文件分享</span>
             </div>
           </button>
-
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline-flex items-center gap-1.5">
-              {auth.passwordRequired ? (
-                <span className="badge-green-soft">
-                  <ShieldCheck size={11} /> 安全验证通道
-                </span>
-              ) : (
-                <span className="badge-neutral">公开访问</span>
-              )}
-            </span>
-
-            {auth.passwordRequired && (
-              <button
-                className="btn btn-ghost px-2.5 py-1 h-7 text-xs text-[#9c9c9d] hover:text-[#ff6161]"
-                onClick={logout}
-                title="退出当前会话"
-              >
-                <LogOut size={13} />
-                <span>退出</span>
-              </button>
-            )}
-          </div>
         </div>
       </header>
 
       {/* Main Container */}
       <main className="mx-auto max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-8 w-full">
         {/* Header Breadcrumbs / Title */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[#242728]/60 pb-5">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[#e4e5e9] pb-5">
           <div>
             {selected ? (
               <div className="flex items-center gap-2 text-xs">
                 <button
-                  className="btn btn-secondary px-2 py-1 h-7 text-xs text-[#9c9c9d] hover:text-white"
+                  className="btn btn-secondary px-2 py-1 h-7 text-xs text-[#8a8b90] hover:text-[#1b1c1e]"
                   onClick={back}
                 >
                   <ArrowLeft size={13} />
                   <span>全部分享</span>
                 </button>
-                <span className="text-[#434345]">/</span>
-                <span className="font-semibold text-[#f4f4f6] truncate max-w-[200px] sm:max-w-md">
+                <span className="text-[#d4d5da]">/</span>
+                <span className="font-semibold text-[#1b1c1e] truncate max-w-[200px] sm:max-w-md">
                   {selected.name}
                 </span>
                 {parts.map((p, i) => (
                   <React.Fragment key={i}>
-                    <span className="text-[#434345]">/</span>
+                    <span className="text-[#d4d5da]">/</span>
                     <button
-                      className="text-[#9c9c9d] hover:text-[#f4f4f6]"
+                      className="text-[#8a8b90] hover:text-[#1b1c1e]"
                       onClick={() => browse(parts.slice(0, i + 1))}
                     >
                       {p}
@@ -436,10 +320,9 @@ function App() {
             ) : (
               <div>
                 <div className="flex items-center gap-2">
-                  <h1 className="text-lg font-semibold tracking-tight text-[#f4f4f6]">已分享的项目</h1>
+                  <h1 className="text-lg font-semibold tracking-tight text-[#1b1c1e]">已分享的项目</h1>
                   <span className="keycap">{shown.length}</span>
                 </div>
-                <p className="text-xs text-[#9c9c9d] mt-0.5">选择项目下载至本地设备或在线查看内容</p>
               </div>
             )}
           </div>
@@ -448,7 +331,7 @@ function App() {
           {!selected && (
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <div className="relative flex-1 sm:w-64">
-                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#6a6b6c]" />
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#b0b1b6]" />
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -460,13 +343,13 @@ function App() {
                 <span className="absolute right-2.5 top-1/2 -translate-y-1/2 keycap">/</span>
               </div>
 
-              <div className="flex items-center rounded-lg border border-[#242728] bg-[#0d0d0d] p-0.5">
+              <div className="flex items-center rounded-lg border border-[#e4e5e9] bg-white p-0.5">
                 <button
                   type="button"
                   title="网格视图"
                   onClick={() => changeViewMode('grid')}
                   className={`flex h-7 w-7 items-center justify-center rounded transition ${
-                    viewMode === 'grid' ? 'bg-[#18191b] text-white shadow-sm' : 'text-[#6a6b6c] hover:text-[#cdcdcd]'
+                    viewMode === 'grid' ? 'bg-[#ececf0] text-[#1b1c1e] shadow-sm' : 'text-[#b0b1b6] hover:text-[#1b1c1e]'
                   }`}
                 >
                   <LayoutGrid size={14} />
@@ -476,7 +359,7 @@ function App() {
                   title="列表视图"
                   onClick={() => changeViewMode('list')}
                   className={`flex h-7 w-7 items-center justify-center rounded transition ${
-                    viewMode === 'list' ? 'bg-[#18191b] text-white shadow-sm' : 'text-[#6a6b6c] hover:text-[#cdcdcd]'
+                    viewMode === 'list' ? 'bg-[#ececf0] text-[#1b1c1e] shadow-sm' : 'text-[#b0b1b6] hover:text-[#1b1c1e]'
                   }`}
                 >
                   <List size={14} />
@@ -490,13 +373,13 @@ function App() {
         {error && (
           <div
             role="alert"
-            className="mb-5 flex items-center justify-between rounded-lg border border-[#ff6161]/30 bg-[#ff6161]/10 px-4 py-2.5 text-xs text-[#ff6161]"
+            className="mb-5 flex items-center justify-between rounded-lg border border-[#dc2626]/30 bg-[#dc2626]/10 px-4 py-2.5 text-xs text-[#dc2626]"
           >
             <div className="flex items-center gap-2">
               <ShieldAlert size={14} />
               <span>{error}</span>
             </div>
-            <button onClick={() => setError('')} className="hover:text-white">
+            <button onClick={() => setError('')} className="hover:text-[#1b1c1e]">
               <X size={13} />
             </button>
           </div>
@@ -508,14 +391,14 @@ function App() {
             {/* 1. Text Viewer */}
             {selected.type === 'text' && (
               <section className="raycast-card overflow-hidden">
-                <div className="flex items-center justify-between border-b border-[#242728] bg-[#101111] px-4 py-3">
+                <div className="flex items-center justify-between border-b border-[#e4e5e9] bg-[#f9fafb] px-4 py-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="app-icon-tile h-7 w-7 bg-[#b388ff]/10 text-[#b388ff] border-none">
+                    <div className="app-icon-tile h-7 w-7 bg-[#7c5cfc]/10 text-[#7c5cfc] border-none">
                       <FileText size={15} />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-[#f4f4f6]">{selected.name}</div>
-                      <div className="text-[11px] text-[#9c9c9d]">{text.length} 字符</div>
+                      <div className="text-xs font-semibold text-[#1b1c1e]">{selected.name}</div>
+                      <div className="text-[11px] text-[#8a8b90]">{text.length} 字符</div>
                     </div>
                   </div>
 
@@ -523,7 +406,7 @@ function App() {
                     className="btn btn-primary text-xs h-7 px-3"
                     onClick={async () => {
                       await navigator.clipboard.writeText(text)
-                      showToast('文本已成功复制到剪贴板')
+                      showToast('文本已复制到剪贴板')
                     }}
                   >
                     <Copy size={13} />
@@ -532,7 +415,7 @@ function App() {
                 </div>
 
                 <div className="p-4 sm:p-5">
-                  <pre className="raycast-card-elevated whitespace-pre-wrap break-words rounded-lg p-4 font-mono text-xs leading-relaxed text-[#f4f4f6] max-h-[60vh] overflow-y-auto select-all">
+                  <pre className="raycast-card-elevated whitespace-pre-wrap break-words rounded-lg p-4 font-mono text-xs leading-relaxed text-[#1b1c1e] max-h-[60vh] overflow-y-auto select-all">
                     {text || '（空文本内容）'}
                   </pre>
                 </div>
@@ -543,15 +426,15 @@ function App() {
             {selected.type === 'file' && (
               <section className="raycast-card relative overflow-hidden p-8 text-center sm:p-12">
                 <div className="raycast-hero-stripe" />
-                <div className="app-icon-tile mx-auto mb-4 h-16 w-16 bg-[#57c1ff]/10 text-[#57c1ff] border-[#242728]">
+                <div className="app-icon-tile mx-auto mb-4 h-16 w-16 bg-[#2f81f7]/10 text-[#2f81f7] border-[#e4e5e9]">
                   <File size={32} />
                 </div>
 
-                <h2 className="break-all text-base font-semibold text-[#f4f4f6] max-w-lg mx-auto">
+                <h2 className="break-all text-base font-semibold text-[#1b1c1e] max-w-lg mx-auto">
                   {selected.name}
                 </h2>
 
-                <div className="mt-2 flex items-center justify-center gap-2 text-xs text-[#9c9c9d]">
+                <div className="mt-2 flex items-center justify-center gap-2 text-xs text-[#8a8b90]">
                   <span>{size(selected.size)}</span>
                   {selected.status !== 'active' && (
                     <span className="badge-red-soft text-[10px]">源文件已失效</span>
@@ -565,7 +448,7 @@ function App() {
                     onClick={() => downloadFile(contentUrl(selected.id, 'download'), selected.name)}
                   >
                     <Download size={14} />
-                    <span>{download?.done ? '重新下载' : '立即下载文件'}</span>
+                    <span>{download?.done ? '重新下载' : '立即下载'}</span>
                   </button>
                 </div>
               </section>
@@ -574,34 +457,34 @@ function App() {
             {/* 3. Directory Browser */}
             {selected.type === 'directory' && (
               <section className="raycast-card overflow-hidden">
-                <div className="border-b border-[#242728] bg-[#101111] px-4 py-2.5 text-xs text-[#9c9c9d] flex items-center justify-between">
+                <div className="border-b border-[#e4e5e9] bg-[#f9fafb] px-4 py-2.5 text-xs text-[#8a8b90] flex items-center justify-between">
                   <span>当前路径: ~/{[selected.name, ...parts].join('/')}</span>
                   <span>{entries.length} 个子项</span>
                 </div>
 
                 {entries.length ? (
-                  <div className="divide-y divide-[#242728]/60">
+                  <div className="divide-y divide-[#e4e5e9]">
                     {entries.map(entry => {
                       const isDir = entry.type === 'directory'
                       const next = [...parts, entry.name]
                       return (
                         <div
                           key={entry.name}
-                          className="group flex items-center gap-3 px-4 py-3 transition hover:bg-[#121212]"
+                          className="group flex items-center gap-3 px-4 py-3 transition hover:bg-[#f5f6f8]"
                         >
                           <div
                             className={`app-icon-tile h-8 w-8 ${
-                              isDir ? 'bg-[#ffc533]/10 text-[#ffc533]' : 'bg-[#57c1ff]/10 text-[#57c1ff]'
+                              isDir ? 'bg-[#d97706]/10 text-[#d97706]' : 'bg-[#2f81f7]/10 text-[#2f81f7]'
                             } border-none`}
                           >
                             {isDir ? <Folder size={16} /> : <File size={16} />}
                           </div>
 
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-semibold text-[#f4f4f6]">
+                            <div className="truncate text-xs font-semibold text-[#1b1c1e]">
                               {entry.name}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-[#9c9c9d]">
+                            <div className="mt-0.5 text-[11px] text-[#8a8b90]">
                               {isDir ? '目录' : size(entry.size)}
                             </div>
                           </div>
@@ -616,7 +499,7 @@ function App() {
                             </button>
                           ) : (
                             <button
-                              className="btn btn-ghost px-2.5 py-1 h-7 text-xs text-[#9c9c9d] hover:text-white"
+                              className="btn btn-ghost px-2.5 py-1 h-7 text-xs text-[#8a8b90] hover:text-[#1b1c1e]"
                               disabled={!!download && !download.done}
                               onClick={() => downloadFile(contentUrl(selected.id, 'download', next), entry.name)}
                             >
@@ -629,7 +512,7 @@ function App() {
                     })}
                   </div>
                 ) : (
-                  <div className="p-12 text-center text-xs text-[#9c9c9d]">此文件夹为空</div>
+                  <div className="p-12 text-center text-xs text-[#8a8b90]">此文件夹为空</div>
                 )}
               </section>
             )}
@@ -639,34 +522,34 @@ function App() {
           <div>
             {shown.length === 0 ? (
               <div className="raycast-card p-12 text-center">
-                <div className="app-icon-tile mx-auto mb-3 h-12 w-12 bg-[#121212] text-[#9c9c9d]">
+                <div className="app-icon-tile mx-auto mb-3 h-12 w-12 bg-[#f0f1f3] text-[#8a8b90]">
                   <HardDrive size={22} />
                 </div>
-                <h3 className="text-sm font-medium text-[#f4f4f6]">
+                <h3 className="text-sm font-medium text-[#1b1c1e]">
                   {query ? '没有找到匹配的分享项目' : '暂时没有分享内容'}
                 </h3>
-                <p className="mt-1 text-xs text-[#9c9c9d]">
-                  {query ? '请检查搜索关键词' : '分享者尚未添加项目或已清空列表'}
+                <p className="mt-1 text-xs text-[#8a8b90]">
+                  {query ? '请检查搜索关键词' : '分享者尚未添加项目'}
                 </p>
               </div>
             ) : viewMode === 'grid' ? (
-              /* Raycast Store Extension Cards Grid */
+              /* Cards Grid */
               <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                 {shown.map(item => {
                   const Icon = item.type === 'text' ? FileText : item.type === 'directory' ? Folder : File
                   const isFile = item.type === 'file'
                   const isDir = item.type === 'directory'
                   const colorClass = isDir
-                    ? 'text-[#ffc533] bg-[#ffc533]/10'
+                    ? 'text-[#d97706] bg-[#d97706]/10'
                     : item.type === 'text'
-                    ? 'text-[#b388ff] bg-[#b388ff]/10'
-                    : 'text-[#57c1ff] bg-[#57c1ff]/10'
+                    ? 'text-[#7c5cfc] bg-[#7c5cfc]/10'
+                    : 'text-[#2f81f7] bg-[#2f81f7]/10'
 
                   return (
                     <div
                       key={item.id}
                       onClick={() => open(item)}
-                      className="raycast-card group flex flex-col justify-between p-4 cursor-pointer transition hover:border-white/30 hover:bg-[#121212]"
+                      className="raycast-card group flex flex-col justify-between p-4 cursor-pointer transition hover:border-[#c9cad1] hover:bg-[#f5f6f8]"
                     >
                       <div>
                         <div className="mb-3 flex items-center justify-between">
@@ -680,13 +563,13 @@ function App() {
                         </div>
 
                         <div
-                          className="truncate text-xs font-semibold text-[#f4f4f6] group-hover:text-white"
+                          className="truncate text-xs font-semibold text-[#1b1c1e]"
                           title={item.name}
                         >
                           {item.name}
                         </div>
 
-                        <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#9c9c9d]">
+                        <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#8a8b90]">
                           <span>{size(item.size)}</span>
                           {item.status !== 'active' && (
                             <span className="badge-red-soft text-[10px] py-0">失效</span>
@@ -694,8 +577,8 @@ function App() {
                         </div>
                       </div>
 
-                      <div className="mt-4 pt-3 border-t border-[#242728]/60 flex items-center justify-between">
-                        <span className="text-[11px] text-[#6a6b6c]">
+                      <div className="mt-4 pt-3 border-t border-[#e4e5e9] flex items-center justify-between">
+                        <span className="text-[11px] text-[#b0b1b6]">
                           {new Date(item.createdAt).toLocaleDateString('zh-CN')}
                         </span>
 
@@ -711,7 +594,7 @@ function App() {
                             <span>下载</span>
                           </button>
                         ) : (
-                          <span className="text-xs text-[#9c9c9d] flex items-center gap-1 group-hover:text-white">
+                          <span className="text-xs text-[#8a8b90] flex items-center gap-1 group-hover:text-[#1b1c1e]">
                             <span>打开</span>
                             <ArrowRight size={12} />
                           </span>
@@ -722,23 +605,23 @@ function App() {
                 })}
               </div>
             ) : (
-              /* Raycast Command Palette Row List */
-              <div className="raycast-card overflow-hidden divide-y divide-[#242728]/60">
+              /* Command Palette Row List */
+              <div className="raycast-card overflow-hidden divide-y divide-[#e4e5e9]">
                 {shown.map(item => {
                   const Icon = item.type === 'text' ? FileText : item.type === 'directory' ? Folder : File
                   const isFile = item.type === 'file'
                   const isDir = item.type === 'directory'
                   const colorClass = isDir
-                    ? 'text-[#ffc533] bg-[#ffc533]/10'
+                    ? 'text-[#d97706] bg-[#d97706]/10'
                     : item.type === 'text'
-                    ? 'text-[#b388ff] bg-[#b388ff]/10'
-                    : 'text-[#57c1ff] bg-[#57c1ff]/10'
+                    ? 'text-[#7c5cfc] bg-[#7c5cfc]/10'
+                    : 'text-[#2f81f7] bg-[#2f81f7]/10'
 
                   return (
                     <div
                       key={item.id}
                       onClick={() => open(item)}
-                      className="group flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#121212]"
+                      className="group flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#f5f6f8]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <div className={`app-icon-tile h-8 w-8 ${colorClass} border-transparent`}>
@@ -746,14 +629,14 @@ function App() {
                         </div>
                         <div className="min-w-0">
                           <div
-                            className="truncate text-xs font-semibold text-[#f4f4f6] group-hover:text-white"
+                            className="truncate text-xs font-semibold text-[#1b1c1e]"
                             title={item.name}
                           >
                             {item.name}
                           </div>
-                          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#9c9c9d]">
+                          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#8a8b90]">
                             <span>{isDir ? '文件夹' : item.type === 'text' ? '文本' : '文件'}</span>
-                            <span className="text-[#434345]">·</span>
+                            <span className="text-[#d4d5da]">·</span>
                             <span>{size(item.size)}</span>
                             {item.status !== 'active' && (
                               <span className="badge-red-soft text-[10px] py-0">源文件已失效</span>
@@ -776,7 +659,7 @@ function App() {
                           </button>
                         )}
                         {isDir && (
-                          <span className="text-[#6a6b6c] group-hover:text-white">
+                          <span className="text-[#b0b1b6] group-hover:text-[#1b1c1e]">
                             <ArrowRight size={15} />
                           </span>
                         )}
@@ -791,35 +674,32 @@ function App() {
 
         {/* Floating Download Stream HUD */}
         {download && (
-          <div className="raycast-card mt-6 p-4 border border-[#242728] shadow-raycast-hud">
+          <div className="raycast-card mt-6 p-4 border border-[#e4e5e9] shadow-raycast-hud">
             <div className="mb-2 flex items-center justify-between gap-3 text-xs">
-              <span className="font-semibold text-[#f4f4f6] truncate">{download.name}</span>
-              <span className="font-mono text-[#9c9c9d]">
+              <span className="font-semibold text-[#1b1c1e] truncate">{download.name}</span>
+              <span className="font-mono text-[#8a8b90]">
                 {download.total ? `${size(download.loaded)} / ${size(download.total)}` : size(download.loaded)}
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-[#18191b]">
+            <div className="h-1.5 overflow-hidden rounded-full bg-[#ececf0]">
               <div
-                className="h-full rounded-full bg-white transition-all duration-150"
+                className="h-full rounded-full bg-[#1b1c1e] transition-all duration-150"
                 style={{ width: `${download.progress}%` }}
               />
             </div>
-            <div className="mt-2 text-[11px] text-[#9c9c9d]">
+            <div className="mt-2 text-[11px] text-[#8a8b90]">
               {download.done ? '下载完成' : download.total ? `${download.progress}% · 传输中` : '正在传输数据…'}
             </div>
           </div>
         )}
 
-        {/* Raycast Visitor Upload Dropzone (When enabled) */}
+        {/* Visitor Upload Dropzone (When enabled) */}
         {allowUpload && (
-          <section className="raycast-card mt-8 p-5 border border-[#242728]">
-            <div className="mb-1 flex items-center gap-2">
-              <UploadCloud size={16} className="text-[#59d499]" />
-              <h3 className="text-xs font-semibold text-[#f4f4f6]">发送文件至分享者设备</h3>
+          <section className="raycast-card mt-8 p-5 border border-[#e4e5e9]">
+            <div className="mb-4 flex items-center gap-2">
+              <UploadCloud size={16} className="text-[#16a34a]" />
+              <h3 className="text-xs font-semibold text-[#1b1c1e]">上传文件</h3>
             </div>
-            <p className="mb-4 text-[11px] text-[#9c9c9d]">
-              上传的文件将直接保存在对方主机的 LocalDrop 插件数据目录
-            </p>
 
             <div
               onDragOver={e => {
@@ -834,33 +714,33 @@ function App() {
               }}
               className={`rounded-lg border border-dashed p-6 text-center transition ${
                 isDragging
-                  ? 'border-white bg-[#18191b]'
-                  : 'border-[#242728] bg-[#101111] hover:border-white/25'
+                  ? 'border-[#1b1c1e] bg-[#ececf0]'
+                  : 'border-[#e4e5e9] bg-[#f9fafb] hover:border-[#c9cad1]'
               }`}
             >
-              <UploadCloud size={24} className="mx-auto mb-2 text-[#9c9c9d]" />
-              <p className="text-xs text-[#f4f4f6]">拖放文件至此处，或点击按钮选取</p>
+              <UploadCloud size={24} className="mx-auto mb-2 text-[#8a8b90]" />
+              <p className="text-xs text-[#1b1c1e]">拖放文件到此处，或点击选取</p>
               <input
                 ref={inputRef}
                 type="file"
                 multiple
-                className="mt-3 text-xs text-[#9c9c9d] file:mr-3 file:rounded-md file:border-0 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-black hover:file:bg-[#e8e8e8] cursor-pointer"
+                className="mt-3 text-xs text-[#8a8b90] file:mr-3 file:rounded-md file:border-0 file:bg-[#1b1c1e] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-[#3a3b3e] cursor-pointer"
                 onChange={e => uploadFiles(e.target.files)}
               />
             </div>
 
             {upload && (
-              <div className="mt-4 rounded border border-[#242728] bg-[#101111] p-3 text-xs">
+              <div className="mt-4 rounded border border-[#e4e5e9] bg-[#f9fafb] p-3 text-xs">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="truncate text-[#f4f4f6]">
-                    {upload.done && <CheckCircle2 size={13} className="mr-1 inline text-[#59d499]" />}
+                  <span className="truncate text-[#1b1c1e]">
+                    {upload.done && <CheckCircle2 size={13} className="mr-1 inline text-[#16a34a]" />}
                     {upload.name}
                   </span>
-                  <span className="font-mono text-[#9c9c9d]">{upload.progress}%</span>
+                  <span className="font-mono text-[#8a8b90]">{upload.progress}%</span>
                 </div>
-                <div className="h-1 overflow-hidden rounded-full bg-[#18191b]">
+                <div className="h-1 overflow-hidden rounded-full bg-[#ececf0]">
                   <div
-                    className="h-full rounded-full bg-[#59d499] transition-all"
+                    className="h-full rounded-full bg-[#16a34a] transition-all"
                     style={{ width: `${upload.progress}%` }}
                   />
                 </div>
@@ -870,9 +750,9 @@ function App() {
         )}
       </main>
 
-      {/* Raycast Minimal Footer */}
-      <footer className="border-t border-[#242728]/70 py-6 text-center text-[11px] text-[#6a6b6c]">
-        LocalDrop · 局域网极速直连与 Cloudflare 临时穿透
+      {/* Footer */}
+      <footer className="border-t border-[#e4e5e9] py-6 text-center text-[11px] text-[#b0b1b6]">
+        LocalDrop
       </footer>
     </div>
   )
